@@ -5,7 +5,7 @@ from psycopg.rows	import DictRow, RowMaker, dict_row
 
 from psycopg_pool	import AsyncConnectionPool
 
-from .base_adapter	import BaseSaverAdapter
+from ..protocols	import BaseSaverAdapter
 
 from typing	import Self
 

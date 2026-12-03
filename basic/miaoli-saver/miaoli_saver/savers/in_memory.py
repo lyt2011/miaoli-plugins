@@ -1,6 +1,6 @@
 from langgraph.checkpoint.memory	import InMemorySaver
 
-from .base_adapter	import BaseSaverAdapter
+from ..protocols	import BaseSaverAdapter
 
 from typing	import Self
 

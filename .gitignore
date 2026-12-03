@@ -26,3 +26,6 @@ env/
 *.swp
 .DS_Store
 Thumbs.db
+
+# 草稿
+__writing__*

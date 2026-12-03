@@ -7,37 +7,46 @@
 
 > **提交前**：重写本文件的「当前版本」一节，把这次改动写进去。
 
-## v1.0.0 - 2026-12-03
+## v1.1.0 - 2026-12-04
 
-仓库初建，收进三个可独立安装的基础包（发行名用连字符，导入名用下划线）。
+从三个基础包扩到五个。新增 `miaoli-channel` 与 `miaoli-tool`，并把 `miaoli-saver` 重排成 `protocols/` + `savers/` 的分层结构。
 
 ### Added
 
-- **`basic/miaoli-pipeline`**（`miaoli-pipeline` / `miaoli_pipeline`）
-  基于优先级的异步事件管线。每个事件在图里对应一个节点，节点内按 `priority` 降序调用处理器，把它们返回的增量折叠成一份更新交给 langgraph 落盘。
-  - 事件名由调用方 `wire(events)` 传入，本包不预设任何业务事件；`events[0]` 是 `START` 的落点。
-  - 处理器返回值：裸 `dict`（纯增量）、`BaseNodeAction` 子类、`None`（无操作）。
-  - 动作：`Continue`（停止本事件剩余处理器）、`Goto`（跳转到指定事件）、`Abort`（中止整轮图）。
-  - `Abort` 转成 `PipelineAborted` 抛出，该异常继承 `GraphBubbleUp`，不会被 `_dispatch` 的 `except Exception` 吞掉，而是冒到 `ainvoke` 调用处。
-  - 子模块：`actions` / `errors` / `runtimes` / `utils`。
+- **`basic/miaoli-channel`**（`miaoli-channel` / `miaoli_channel`）
+  外部消息平台的渠道抽象，双向：`drain()` 拉取平台送进来的消息，`reply()` 把回复写回去。
+  - `protocols/channel.py`：`BaseChannel`，成员是 `platforms` / `name` / `drain()` / `reply()`。
+  - `protocols/message.py`：`BaseChannelMessage`（`thread_id` / `platform` / `to_content()`），以及 `Content` 类型别名。
+  - `core/registry.py`：`ChannelRegistry`，以 `name` 为唯一证据，同名注册即替换。
+  - `core/surface.py`：`ChannelSurface.batch_drain()` 用 `asyncio.gather` 并发拉取，返回 `{渠道: [消息]}`，类型别名 `ChannelDrainResult`。
+  - `utils/drain.py`：单个渠道的超时/异常保护，并过滤掉 `platform` 不在 `c.platforms` 里的消息。
+  - 与 `miaoli-graph-channel` 无关 —— 那个说的是 langgraph 的 state channel，这里是外部平台连接。
+  - 依赖为空，纯标准库。
 
-- **`basic/miaoli-saver`**（`miaoli-saver` / `miaoli_saver`）
-  给 langgraph 的 checkpointer 套一层统一的 `connect` / `close` 接口，其余方法全部委托给内部真实 saver。
-  - `BaseSaverAdapter`（抽象基类，同时继承 `ABC` 与 `BaseCheckpointSaver`）。
-  - `InMemoryAdapter` / `SQLiteAdapter` / `PostgresqlAdapter`。
-  - `postgresql` 适配器的 `connect` 额外接受 `autocommit` / `max_size` / `min_size` / `row_factory`。
+- **`basic/miaoli-tool`**（`miaoli-tool` / `miaoli_tool`）
+  工具注册器与表面层，只依赖 `langchain-core`。
+  - `core/registry.py`：`ToolRegistry`，内部 `Dict[tool.name, tool]` 收集；同名替换，注销按对象引用判定，幂等。
+  - `core/surface.py`：`ToolSurface`，持有映射副本，`tools` 按 `name` 排序返回；对 surface 的增删不会污染 registry。
+  - 带 `tests/`：注册 / 注销 / registry→surface / surface 增删共 4 个用例，`FakeTool` 抽在 `tests/fake_tool.py` 共用。
 
-- **`basic/miaoli-graph-channel`**（`miaoli-graph-channel` / `miaoli_graph_channel`）
-  langgraph 状态通道，按 key 打补丁的分段字典；只依赖 `langgraph`。
-  - `SectionPatch`：普通通道，`checkpoint()` 返回当前值，进 checkpoint。
-  - `UntrackedSectionPatch`：子类，`checkpoint()` 返回 `MISSING`，不落盘。
-  - 写入 `None` 表示删除该 key；`update()` 内部用快照对比，内容没变不 bump 版本。
-  - 与 `miaoli_bot` 里表示「消息平台」的 `BaseChannel` / `notice_channel` 无关 —— 这里说的是 langgraph 的 state channel。
+### Changed
+
+- **`basic/miaoli-saver`**：目录重排为 `protocols/` + `savers/`。
+  - `base_adapter.py` → `protocols/base.py`（`BaseSaverAdapter`）。
+  - `in_memory.py` / `sqlite.py` / `postgresql.py` → `savers/`。
+  - 对外导出不变：`from miaoli_saver import BaseSaverAdapter, InMemoryAdapter, SQLiteAdapter, PostgresqlAdapter`。
+
+- **`basic/miaoli-pipeline`**：只修格式，行为零变化。
+  - `actions/__init__.py` / `graph_pipeline.py` / `utils/merge_into.py` 的 import 对齐；
+  - `tests/test_runtimes.py` 与两个 `tests/__init__.py` 补上缺失的末尾换行。
 
 ### Note
 
-- 三个包各自带 `pyproject.toml` / `README.md` / `py.typed`，均可 `pip install .` 或构建 wheel + sdist。
-- 当前 `pyproject.toml` 里的 `version` 均为 `0.1.0`，与仓库版本号 `v1.0.0` 无关。
+- 五个包各自带 `pyproject.toml` / `README.md` / `py.typed`，均可 `pip install .` 或构建 wheel + sdist。
+- 子包由 setuptools 的 `packages.find` 自动收集（`include = ["miaoli_xxx*"]`），新增的 `core/` / `protocols/` / `savers/` / `utils/` 都会进 wheel。
+- `__init__.py` 不写 docstring；`__all__` 用元组，按来源分组、组间留 `#` 注释。
+- 当前各 `pyproject.toml` 里的 `version` 均为 `0.1.0`，与仓库版本号 `v1.1.0` 无关。
+- `__writing__*` 是草稿目录（正在写的插件加载器），已由 `.gitignore` 排除。
 - 构建时若在隔离环境里连默认 PyPI 源失败，带环境变量：
   `PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple PIP_TRUSTED_HOST=mirrors.aliyun.com`
 - 因 `/sdcard` 是 FUSE 挂载（不支持 Unix 权限位），本仓库设了 `core.filemode=false` 与 `core.autocrlf=false`。

@@ -1,6 +1,6 @@
 from langgraph.checkpoint.sqlite.aio	import AsyncSqliteSaver
 
-from .base_adapter	import BaseSaverAdapter
+from ..protocols	import BaseSaverAdapter
 
 from typing	import Self
 

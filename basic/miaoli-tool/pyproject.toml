@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "miaoli-tool"
+version = "0.1.0"
+description = "喵璃的工具注册器与表面层：ToolRegistry 收集、ToolSurface 对外只读视图"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "超·乃依" }]
+classifiers = [
+	"Programming Language :: Python :: 3",
+	"Programming Language :: Python :: 3.12",
+	"Programming Language :: Python :: 3.13",
+	"Programming Language :: Python :: 3.14",
+	"Typing :: Typed",
+]
+dependencies = [
+	"langchain-core>=1.6.5",
+]
+
+[project.urls]
+Homepage = "https://github.com/lyt2011/miaoli_bot"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["miaoli_tool*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+miaoli_tool = ["py.typed"]

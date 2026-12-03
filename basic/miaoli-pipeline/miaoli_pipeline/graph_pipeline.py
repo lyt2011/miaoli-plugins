@@ -9,7 +9,7 @@ from langgraph.typing			import StateT, ContextT, InputT, OutputT
 from .runtimes	import Handler
 from .errors	import PipelineAborted
 from .actions	import Continue, Goto, Abort, BaseNodeAction
-from .utils	import merge_into_state, merge_into_updates
+from .utils		import merge_into_state, merge_into_updates
 
 from typing	import Callable, Awaitable, Dict, List, Any, Generic, Optional, Union
 

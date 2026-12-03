@@ -5,7 +5,7 @@ from langgraph._internal._typing	import MISSING
 
 from .apply_deltas	import apply_deltas
 
-from typing		import Any, Dict, Mapping
+from typing	import Any, Dict, Mapping
 
 
 def merge_into_state(state: Mapping[str, Any], delta: Mapping[str, Any], channels: Mapping[str, Any]) -> Dict[str, Any]:

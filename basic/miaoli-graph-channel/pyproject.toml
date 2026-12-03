@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "miaoli-graph-channel"
+version = "0.1.0"
+description = "喵璃的 langgraph 状态通道：按 key 打补丁的分段字典（SectionPatch / UntrackedSectionPatch）"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "超·乃依" }]
+classifiers = [
+	"Programming Language :: Python :: 3",
+	"Programming Language :: Python :: 3.12",
+	"Programming Language :: Python :: 3.13",
+	"Programming Language :: Python :: 3.14",
+	"Typing :: Typed",
+]
+dependencies = [
+	"langgraph>=1.2.12",
+]
+
+[project.urls]
+Homepage = "https://github.com/lyt2011/miaoli_bot"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["miaoli_graph_channel*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+miaoli_graph_channel = ["py.typed"]

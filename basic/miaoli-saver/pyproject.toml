@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "miaoli-saver"
+version = "0.1.0"
+description = "喵璃的检查点适配器：给 langgraph 的 checkpointer 套一层统一的 connect / close 接口"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "超·乃依" }]
+classifiers = [
+	"Programming Language :: Python :: 3",
+	"Programming Language :: Python :: 3.12",
+	"Programming Language :: Python :: 3.13",
+	"Programming Language :: Python :: 3.14",
+	"Typing :: Typed",
+]
+dependencies = [
+	"langgraph>=1.2.12",
+	"langchain-core>=1.6.5",
+	"langgraph-checkpoint-sqlite>=3.1.1",
+	"langgraph-checkpoint-postgres>=3.1.2",
+	"aiosqlite>=0.22.1",
+	"psycopg>=3.3.6",
+	"psycopg-pool>=3.3.3",
+]
+
+[project.urls]
+Homepage = "https://github.com/lyt2011/miaoli_bot"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["miaoli_saver*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+miaoli_saver = ["py.typed"]

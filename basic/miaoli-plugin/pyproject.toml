@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "miaoli-plugin"
+version = "0.1.0"
+description = "喵璃的插件加载器：按 manifest.toml 发现、拓扑排序并加载目录式插件"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "超·乃依" }]
+classifiers = [
+	"Programming Language :: Python :: 3",
+	"Programming Language :: Python :: 3.12",
+	"Programming Language :: Python :: 3.13",
+	"Programming Language :: Python :: 3.14",
+	"Typing :: Typed",
+]
+dependencies = [
+	"pydantic>=2.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/lyt2011/miaoli_bot"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["miaoli_plugin*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+miaoli_plugin = ["py.typed"]

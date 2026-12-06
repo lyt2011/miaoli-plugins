@@ -16,7 +16,7 @@
 pip install miaoli-channel
 ```
 
-从仓库源码安装（需在仓库根目录执行）：
+从仓库源码安装（需在本包目录 `basic/miaoli-channel` 下执行）：
 
 ```bash
 pip install .
@@ -41,7 +41,7 @@ class MyChannel(BaseChannel):
 		return "my_channel"
 
 	async def drain(self) -> list[BaseChannelMessage]:
-		...
+		return []
 
 	async def reply(self, platform: str, thread_id: str, content: Content) -> None:
 		...
@@ -50,6 +50,8 @@ class MyChannel(BaseChannel):
 注册并批量拉取：
 
 ```python
+import asyncio
+
 from miaoli_channel	import ChannelRegistry
 
 
@@ -57,7 +59,14 @@ registry = ChannelRegistry()
 registry.register(MyChannel())
 
 surface = registry.to_surface()
-result = await surface.batch_drain(atimeout=30.0)	# {成功拉取的渠道: [消息, ...]}
+
+
+async def main() -> None:
+	result = await surface.batch_drain(atimeout=30.0)	# {成功拉取的渠道: [消息, ...]}
+	print(result)
+
+
+asyncio.run(main())
 ```
 
 拉取超时或抛异常的渠道不会出现在结果里（超时记 warning 日志，异常记 exception 日志）。

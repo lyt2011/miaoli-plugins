@@ -11,7 +11,7 @@
 pip install miaoli-plugin
 ```
 
-从源码安装：需在仓库根目录执行 `pip install .`。
+从源码安装：需在本包目录（含 `pyproject.toml` 的目录）下执行 `pip install .`。
 
 需要 Python >= 3.12，依赖 `pydantic >= 2.0`。
 
@@ -54,7 +54,7 @@ class MyPlugin(BasePlugin):
 		print(f"{self.manifest.metadata.name} 已卸载")
 ```
 
-`onload()` / `unload()` 里可以放心用 `self.ctx` 和 `self.manifest`，框架在调用前已经挂好了。
+`onload()` / `unload()` 里可以放心用 `self.spec` 和 `self.manifest`，框架在调用前已经挂好了。
 
 ### 加载
 
@@ -76,7 +76,7 @@ for instance in loader.instances:
 asyncio.run(loader.unload_all())
 ```
 
-`load_all()` 收的是 `PluginContext` 的原始字典，字段：`enabled` / `path` / `config`。
+`load_all()` 收的是 `PluginSpec` 的原始字典，字段：`enabled` / `path` / `config`。
 `enabled` 目前只是字段，加载器不会据此跳过插件，要不要加载由调用方自己筛。
 `path` 必须是**存在的目录**，加载时用 pydantic 的 `DirectoryPath` 校验。
 
@@ -100,10 +100,10 @@ asyncio.run(loader.unload_all())
 | `loader` | `PluginLoader` |
 | `core` | `prepare_plugin`, `load_plugin`, `unload_plugin` |
 | `protocols` | `BasePlugin` |
-| `models` | `PluginContext`, `PluginMetadata`, `PluginDependence`, `PluginEntry`, `PluginManifest` |
+| `models` | `PluginSpec`, `PluginMetadata`, `PluginDependence`, `PluginEntry`, `PluginManifest` |
 | `runtimes` | `PluginRecord` |
-| `errors` | `TopologyError`, `TopologyCircularError`, `TopologyMissingError`, `EntryPointNotFound`, `PluginSameNameError` |
-| `utils` | `topology_sort`, `topology_once`, `missing_check`, `read_manifest`, `remove_package` |
+| `errors` | `DependenceError`, `DependenceCircularError`, `DependenceMissingError`, `EntryPointNotFound`, `PluginSameNameError` |
+| `utils` | `tpsort`, `read_manifest`, `remove_package` |
 
 `core` 里是**单个插件**的三个原语，`loader` 是**编排层**：把这三个动作对一批插件跑一遍。
 
@@ -121,25 +121,23 @@ miaoli_plugin/
 ├── protocols/
 │   └── base_plugin.py		BasePlugin
 ├── models/
-│   ├── plugin_manifest.py	PluginManifest
+│   ├── plugin_spec.py		PluginSpec
 │   ├── plugin_metadata.py	PluginMetadata
 │   ├── plugin_dependence.py	PluginDependence
 │   ├── plugin_entry.py		PluginEntry
-│   └── plugin_context.py	PluginContext
+│   └── plugin_manifest.py	PluginManifest
 ├── runtimes/
 │   └── plugin_record.py	PluginRecord
 ├── errors/
-│   ├── topology_error/
-│   │   ├── base.py			TopologyError
-│   │   ├── circular_error.py		TopologyCircularError
-│   │   └── missing_error.py		TopologyMissingError
+│   ├── dependence_error/
+│   │   ├── base.py			DependenceError
+│   │   ├── circular_error.py		DependenceCircularError
+│   │   └── missing_error.py		DependenceMissingError
 │   ├── entry_point_not_found.py
 │   └── plugin_same_name.py
 └── utils/
     ├── read_manifest.py	read_manifest
-    ├── topology_sort.py	topology_sort
-    ├── topology_once.py	topology_once
-    ├── missing_check.py	missing_check
+    ├── tpsort.py		tpsort
     └── remove_package.py	remove_package
 ```
 

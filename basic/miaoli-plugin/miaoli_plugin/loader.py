@@ -1,9 +1,9 @@
 from .core		import prepare_plugin, load_plugin, unload_plugin
 from .errors	import PluginSameNameError
-from .models	import PluginContext
+from .models	import PluginSpec
 from .protocols	import BasePlugin
 from .runtimes	import PluginRecord
-from .utils		import read_manifest, remove_package, topology_sort
+from .utils		import read_manifest, remove_package, tpsort
 
 from typing	import Any, Dict, List, Tuple
 
@@ -24,10 +24,10 @@ class PluginLoader:
 	def instances(self) -> Tuple[BasePlugin, ...]:
 		return tuple(self._instances)
 	
-	async def load_all(self, contexts: List[Dict[str, Any]]) -> None:
+	async def load_all(self, specs: List[Dict[str, Any]]) -> None:
 		
 		"""
-		从 contexts 加载并构建所有 BasePlugin
+		从 specs 加载并构建所有 BasePlugin
 		
 		加载失败的插件会打日志并清理 sys.modules 后跳过
 		而依赖该失败插件的其他插件照样会被加载 一般来说也会加载失败
@@ -38,19 +38,19 @@ class PluginLoader:
 		records: Dict[str, PluginRecord]	= {}
 		
 		# 从原始字典构建 PluginRecord
-		for raw_context in contexts:
+		for raw_spec in specs:
 			
-			ctx			= PluginContext.model_validate(raw_context)
-			manifest	= read_manifest(ctx.path)
+			spec		= PluginSpec.model_validate(raw_spec)
+			manifest	= read_manifest(spec.path)
 			
 			# 如果有重名插件 直接报错而不是覆盖
 			if manifest.metadata.name in records:
 				raise PluginSameNameError(name=manifest.metadata.name)
 			
-			records[manifest.metadata.name] = PluginRecord(ctx=ctx, manifest=manifest)
+			records[manifest.metadata.name] = PluginRecord(spec=spec, manifest=manifest)
 		
 		# 拓扑排序
-		order = topology_sort({name: list(record.manifest.dependence.mpm)
+		order = tpsort({name: record.manifest.dependence.mpm
 			for name, record in records.items()})
 		
 		# 按照拓扑序重建字典
@@ -60,8 +60,8 @@ class PluginLoader:
 			
 			# 准备插件并加载 但不回滚
 			try:
-				plugin_cls	= prepare_plugin(path=record.ctx.path, manifest=record.manifest)
-				instance	= await load_plugin(cls=plugin_cls, ctx=record.ctx, manifest=record.manifest)
+				plugin_cls	= prepare_plugin(path=record.spec.path, manifest=record.manifest)
+				instance	= await load_plugin(cls=plugin_cls, spec=record.spec, manifest=record.manifest)
 				
 			except Exception as exc:
 				
@@ -69,7 +69,7 @@ class PluginLoader:
 				remove_package(record.manifest.metadata.name)
 				
 				LOGGER.exception(f"插件 {record.manifest.metadata.name}"
-					f"({record.ctx.path}) 加载失败: {type(exc).__name__}: {exc}")
+					f"({record.spec.path}) 加载失败: {type(exc).__name__}: {exc}")
 				
 				continue
 			
@@ -92,7 +92,7 @@ class PluginLoader:
 			
 			except Exception:
 				LOGGER.exception(f"插件 "
-					f"{instance.manifest.metadata.name}({instance.ctx.path}) 卸载失败")
+					f"{instance.manifest.metadata.name}({instance.spec.path}) 卸载失败")
 			
 			self._instances.remove(instance)
 		

@@ -11,7 +11,7 @@
 pip install miaoli-graph-channel
 ```
 
-源码安装需在仓库根目录：
+源码安装需在本包目录（含 `pyproject.toml` 的目录）下执行：
 
 ```bash
 pip install .
@@ -24,17 +24,17 @@ pip install .
 ```python
 from typing import Annotated, TypedDict
 
-from miaoli_graph_channel	import UntrackedSectionPatch
+from miaoli_graph_channel import UntrackedSectionPatch
 
 
 class GraphState(TypedDict):
-	prompts: Annotated[dict[str, str], UntrackedSectionPatch]	# 不落盘
+    prompts: Annotated[dict[str, str], UntrackedSectionPatch]  # 不落盘
 ```
 
 处理器返回增量时，`None` 表示删除该 key：
 
 ```python
-return {"prompts": {"style": None}}	# 删掉 style 这一段
+return {"prompts": {"style": None}}  # 删掉 style 这一段
 ```
 
 ## 两个通道
@@ -44,4 +44,4 @@ return {"prompts": {"style": None}}	# 删掉 style 这一段
 | `SectionPatch` | 普通通道，`checkpoint()` 更新过后返回当前值拷贝；从未更新时返回 `MISSING`，进 checkpoint |
 | `UntrackedSectionPatch` | 子类，`checkpoint()` 返回 `MISSING`，**不进 checkpoint** |
 
-两者都只接受 `dict` 类型，构造时类型不符会抛 `TypeError`；`update()` 内部用快照对比，内容没变就不 bump 版本。
+两者都只接受 `dict` 类型（`dict[str, str]` 这类带参数的写法也认），构造时类型不符会抛 `TypeError`，`update()` 的增量不是 `dict` 同样抛 `TypeError`；从未更新过时 `get()` 抛 `EmptyChannelError`。`update()` 内部用快照对比，内容没变就返回 `False`（有变化才返回 `True`）。

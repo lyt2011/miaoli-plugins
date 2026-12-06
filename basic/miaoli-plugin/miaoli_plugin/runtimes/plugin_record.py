@@ -1,4 +1,4 @@
-from ..models	import PluginContext, PluginManifest
+from ..models	import PluginSpec, PluginManifest
 
 from dataclasses	import dataclass
 
@@ -6,5 +6,5 @@ from dataclasses	import dataclass
 @dataclass(frozen=True)
 class PluginRecord:
 	
-	ctx		: PluginContext
+	spec	: PluginSpec
 	manifest: PluginManifest

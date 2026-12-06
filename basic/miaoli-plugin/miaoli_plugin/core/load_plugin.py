@@ -1,12 +1,12 @@
-from ..models		import PluginContext, PluginManifest
+from ..models		import PluginSpec, PluginManifest
 from ..protocols	import BasePlugin
 
 
-async def load_plugin(cls: type[BasePlugin], ctx: PluginContext, manifest: PluginManifest) -> BasePlugin:
+async def load_plugin(cls: type[BasePlugin], spec: PluginSpec, manifest: PluginManifest) -> BasePlugin:
 	
 	"""加载 BasePlugin 类"""
 	
 	instance = cls()
-	await instance.__onload__(ctx=ctx, manifest=manifest)
+	await instance.__onload__(spec=spec, manifest=manifest)
 	
 	return instance

@@ -1,0 +1,43 @@
+from ..errors	import (
+	DependenceCircularError,
+	DependenceMissingError,
+)
+
+from typing	import Dict, List
+
+
+def tpsort(data: Dict[str, List[str]]) -> List[str]:
+	
+	"""将 data 进行检查后拓扑排序 返回依赖在前的列表"""
+	
+	# 依赖缺失检查
+	missing = {}
+	for name, deps in data.items():
+		if lost := {dep for dep in deps if dep not in data}:
+			missing[name] = lost
+	
+	if missing:
+		raise DependenceMissingError(missing=missing)
+	
+	
+	replaced = []
+	data_copy = {name: set(deps) for name, deps in data.items()} # 深拷贝顺便去重
+	
+	while data_copy:
+		
+		# 找出所有无依赖的 一个都没有证明剩下的全在环里
+		no_dep = [name for name, deps in data_copy.items() if not deps]
+		if not no_dep:
+			raise DependenceCircularError(remaining=data_copy)
+		
+		# 去掉无依赖的键
+		for name in no_dep:
+			data_copy.pop(name)
+		
+		# 去掉其余节点对它们的引用
+		for deps in data_copy.values():
+			deps.difference_update(no_dep)
+		
+		replaced.extend(no_dep)
+	
+	return replaced

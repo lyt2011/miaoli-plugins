@@ -10,7 +10,7 @@
 pip install miaoli-saver
 ```
 
-源码安装需在仓库根目录执行：
+源码安装需在包目录（含 `pyproject.toml`）执行：
 
 ```bash
 pip install .
@@ -18,14 +18,32 @@ pip install .
 
 ## 用法
 
-```python
-from miaoli_saver import InMemoryAdapter, SQLiteAdapter, PostgresqlAdapter
-from miaoli_pipeline import GraphPipeline  # pipeline 即 miaoli-pipeline 的 GraphPipeline 实例
+配合 `miaoli-pipeline` 的 `GraphPipeline` 使用（`miaoli-pipeline` 需另行安装）：
 
-saver = await SQLiteAdapter.connect("./checkpoints.db")
-pipeline.compile(checkpointer=saver)
-# ...
-await saver.close()
+```python
+import asyncio
+from typing import TypedDict
+
+from miaoli_saver import InMemoryAdapter, SQLiteAdapter, PostgresqlAdapter
+from miaoli_pipeline import GraphPipeline
+
+
+class State(TypedDict, total=False):
+	steps: list[str]
+
+
+async def main() -> None:
+	saver = await SQLiteAdapter.connect("./checkpoints.db")
+
+	pipeline = GraphPipeline[State, None, State, State](State)
+	pipeline.wire(["start"])	# 事件名自定，第一个事件是图入口
+	pipeline.compile(checkpointer=saver)
+	# ...
+
+	await saver.close()
+
+
+asyncio.run(main())
 ```
 
 ## 适配器

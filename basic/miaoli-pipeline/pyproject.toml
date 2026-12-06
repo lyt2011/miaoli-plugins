@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "miaoli-pipeline"
-version = "0.1.0"
+version = "0.1.1"
 description = "喵璃的图管线：按优先级分发事件处理器的 langgraph 管线"
 readme = "README.md"
 requires-python = ">=3.12"

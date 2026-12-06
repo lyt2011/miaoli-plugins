@@ -1,4 +1,4 @@
-from ..models	import PluginContext, PluginManifest
+from ..models	import PluginSpec, PluginManifest
 from ..utils	import remove_package
 
 from abc	import ABC, abstractmethod
@@ -6,7 +6,7 @@ from abc	import ABC, abstractmethod
 
 class BasePlugin(ABC):
 	
-	ctx		: PluginContext
+	spec	: PluginSpec
 	manifest: PluginManifest
 
 	@abstractmethod
@@ -15,14 +15,19 @@ class BasePlugin(ABC):
 	@abstractmethod
 	async def unload(self) -> None: ...
 
-	async def __onload__(self, ctx: PluginContext, manifest: PluginManifest) -> None:
+	async def __onload__(
+		self,
+		spec	: PluginSpec,
+		manifest: PluginManifest,
+		
+	) -> None:
 		
 		"""
 		框架内调用的加载逻辑
-		自动挂载 ctx 与 manifest 实例属性
+		自动挂载 spec 与 manifest 实例属性
 		"""
 		
-		self.ctx		= ctx
+		self.spec		= spec
 		self.manifest	= manifest
 		
 		await self.onload()

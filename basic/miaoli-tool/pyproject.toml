@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "miaoli-tool"
-version = "0.1.0"
-description = "喵璃的工具注册器与表面层：ToolRegistry 收集、ToolSurface 对外只读视图"
+version = "0.1.1"
+description = "喵璃的工具注册器与表面层：ToolRegistry 收集、ToolSurface 对外可变副本"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }

@@ -10,6 +10,14 @@
 
 ## 安装
 
+需要 Python >= 3.12。
+
+```bash
+pip install miaoli-channel
+```
+
+从仓库源码安装（需在仓库根目录执行）：
+
 ```bash
 pip install .
 ```
@@ -49,8 +57,10 @@ registry = ChannelRegistry()
 registry.register(MyChannel())
 
 surface = registry.to_surface()
-result = await surface.batch_drain(atimeout=30.0)	# {渠道: [消息, ...]}
+result = await surface.batch_drain(atimeout=30.0)	# {成功拉取的渠道: [消息, ...]}
 ```
+
+拉取超时或抛异常的渠道不会出现在结果里（超时记 warning 日志，异常记 exception 日志）。
 
 ## 内容
 
@@ -66,12 +76,17 @@ result = await surface.batch_drain(atimeout=30.0)	# {渠道: [消息, ...]}
 
 ```
 miaoli_channel/
+├── __init__.py	顶层导出
+├── py.typed	PEP 561 类型标记（空文件）
 ├── protocols/
+│   ├── __init__.py	包导出
 │   ├── channel.py	BaseChannel
 │   └── message.py	BaseChannelMessage, Content
 ├── core/
+│   ├── __init__.py	包导出
 │   ├── registry.py	ChannelRegistry
 │   └── surface.py	ChannelSurface, ChannelDrainResult
 └── utils/
+    ├── __init__.py	包导出
     └── drain.py	drain
 ```

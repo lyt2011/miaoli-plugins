@@ -8,8 +8,12 @@
 ## 安装
 
 ```bash
-pip install .
+pip install miaoli-plugin
 ```
+
+从源码安装：需在仓库根目录执行 `pip install .`。
+
+需要 Python >= 3.12，依赖 `pydantic >= 2.0`。
 
 ## 用法
 
@@ -73,6 +77,7 @@ asyncio.run(loader.unload_all())
 ```
 
 `load_all()` 收的是 `PluginContext` 的原始字典，字段：`enabled` / `path` / `config`。
+`enabled` 目前只是字段，加载器不会据此跳过插件，要不要加载由调用方自己筛。
 `path` 必须是**存在的目录**，加载时用 pydantic 的 `DirectoryPath` 校验。
 
 ## 加载语义
@@ -80,7 +85,7 @@ asyncio.run(loader.unload_all())
 | 行为 | 说明 |
 | --- | --- |
 | 顺序 | 按 `dependence.mpm` 拓扑排序，**依赖在前** |
-| 失败 | 打日志 + 清理 `sys.modules` 残留 + **跳过该插件**，不回滚已加载的 |
+| 失败 | 打日志 + 清理 `sys.modules` 残留 + **跳过该插件**，不回滚已加载的。清单读取/校验阶段的错误（`manifest.toml` 缺失、缺 `[dependence]` 段、TOML 解析失败）会直接抛出并中断整次 `load_all`，不走「打日志 + 跳过」 |
 | 连锁失败 | 依赖了失败插件的插件照样尝试加载，通常也会失败 |
 | 卸载 | `unload_all()` 按**加载顺序的逆序**，也就是反向拓扑序 |
 | `instances` | 只读元组，顺序即加载顺序 |
@@ -106,6 +111,8 @@ asyncio.run(loader.unload_all())
 
 ```
 miaoli_plugin/
+├── __init__.py			包导出：`PluginLoader` / `BasePlugin` / 各子包
+├── py.typed			PEP 561 类型标记（空文件）
 ├── loader.py			PluginLoader
 ├── core/
 │   ├── prepare_plugin.py	prepare_plugin
@@ -122,7 +129,10 @@ miaoli_plugin/
 ├── runtimes/
 │   └── plugin_record.py	PluginRecord
 ├── errors/
-│   ├── topology_error/		拓扑错误三件套
+│   ├── topology_error/
+│   │   ├── base.py			TopologyError
+│   │   ├── circular_error.py		TopologyCircularError
+│   │   └── missing_error.py		TopologyMissingError
 │   ├── entry_point_not_found.py
 │   └── plugin_same_name.py
 └── utils/

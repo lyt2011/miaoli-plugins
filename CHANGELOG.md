@@ -73,7 +73,7 @@
 - **破坏性**：`miaoli-plugin` 0.2.1 上 `spec` 又变回 `ctx`，`PluginSpec` 变 `PluginContext`（`dataclass`，字段 `root` / `extra` / `config` / `disposers`，**没有 `enabled`**），`manifest.toml` 的 `[entry]` 表要改成顶层 `entry = "模块:类名"`。老插件和老清单都不兼容。
 - 当前可安装的包：`miaoli-channel`、`miaoli-disposer-stack`、`miaoli-graph-channel`、`miaoli-pipeline`、`miaoli-plugin`、`miaoli-saver`、`miaoli-tool`（共 7 个，比 v1.3.0 多了 `miaoli-disposer-stack`）。
 - `basic/miaoli-plugin-cli` 是草稿，没有 `pyproject.toml`，不可安装。
-- 包版本号：`miaoli-plugin` 提到 `0.3.0`（新增 `context_extra` 注入、修 `PluginContext` 两个致命 bug、补顶层导出 `PluginContext`），其余包版本不变。仓库版本号 `v1.4.0` 与包版本号无关。
+- 包版本号：`miaoli-plugin` 提到 `0.4.0`（PyPI 上 0.3.0 是 12-08 的旧包、不含本次改动；本次新增 `context_extra` 注入、修 `PluginContext` 两个致命 bug、补顶层导出 `PluginContext`），其余包版本不变。仓库版本号 `v1.4.0` 与包版本号无关。
 - `miaoli_plugin` 的根导出 `PluginLoader` / `BasePlugin` / `PluginContext`，其余走子包；`tpsort` 在 `miaoli_plugin.utils` 下，与 `remove_module` 同级。
 - `__init__.py` 不写 docstring；`__all__` 用元组，按来源分组、组间留 `#` 注释；叶子模块不写 `__all__`。
 - `manifest.toml` 必须是 UTF-8 无 BOM —— TOML 规范如此，`tomllib` 遇 BOM 直接报错，本包不加兼容层。

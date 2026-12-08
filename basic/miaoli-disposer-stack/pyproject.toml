@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "miaoli-disposer-stack"
+version = "0.1.1"
+description = "喵璃的 disposer 清理栈：同步异步混用的 LIFO 清理，单条可撤销，报错合并抛出"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "超·乃依" }]
+classifiers = [
+	"Programming Language :: Python :: 3",
+	"Programming Language :: Python :: 3.12",
+	"Programming Language :: Python :: 3.13",
+	"Programming Language :: Python :: 3.14",
+	"Typing :: Typed",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/lyt2011/miaoli_bot"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["miaoli_disposer_stack*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+miaoli_disposer_stack = ["py.typed"]

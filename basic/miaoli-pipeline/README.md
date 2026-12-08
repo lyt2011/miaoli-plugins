@@ -53,9 +53,9 @@ print(asyncio.run(pipeline.ainvoke({}, thread_id="demo", context=None)))
 | 层 | 内容 |
 | --- | --- |
 | `miaoli_pipeline` | `GraphPipeline`，以及 `actions` / `errors` / `runtimes` / `utils` 子包名 |
-| `miaoli_pipeline.actions` | 动作类与 `base`（`BaseNodeAction` 所在模块） |
+| `miaoli_pipeline.actions` | 动作类（`BaseNodeAction` / `Continue` / `Goto` / `GotoTarget` / `Abort`）与 `base` 模块 |
 | `miaoli_pipeline.errors` | `PipelineAborted` |
 | `miaoli_pipeline.runtimes` | `Handler` |
-| `miaoli_pipeline.utils` | 增量折叠辅助函数（`_dispatch` 内的返回值判定是内联实现） |
+| `miaoli_pipeline.utils` | `apply_deltas` / `merge_into_state` / `merge_into_updates`（`_dispatch` 内的返回值判定是内联实现） |
 
 本包不发布任何通道（如 `SectionPatch` / `UntrackedSectionPatch`）与检查点适配器，通道需由调用方自行提供。

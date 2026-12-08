@@ -1,6 +1,5 @@
 from .tpsort			import tpsort
-from .read_manifest		import read_manifest
-from .remove_package	import remove_package
+from .remove_module		import remove_module
 
 
 __all__ = (
@@ -8,10 +7,7 @@ __all__ = (
 	# tpsort
 	"tpsort",
 	
-	# read_manifest
-	"read_manifest",
-	
-	# remove_package
-	"remove_package",
+	# remove_module
+	"remove_module",
 	
 )

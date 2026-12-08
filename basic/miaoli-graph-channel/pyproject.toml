@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "miaoli-graph-channel"
-version = "0.1.1"
+version = "0.2.0"
 description = "喵璃的 langgraph 状态通道：按 key 打补丁的分段字典（SectionPatch / UntrackedSectionPatch）"
 readme = "README.md"
 requires-python = ">=3.12"

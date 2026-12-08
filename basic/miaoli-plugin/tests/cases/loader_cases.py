@@ -1,0 +1,70 @@
+from pathlib	import Path
+from typing	import Any, Dict, Iterable, Tuple
+
+
+# 插件模板 名字 -> (onload 体, unload 体, __init__.py 内容, mpm 依赖)
+plugin_data: Dict[str, Tuple[str, str, str, Tuple[str, ...]]] = {
+	
+	"plain":		("pass", "pass", "", ()),
+	"onload_bad":	("raise RuntimeError('onload boom')", "pass", "", ()),
+	"unload_bad":	("pass", "raise RuntimeError('unload boom')", "", ()),
+	"no_entry":		("pass", "pass", "", ()),
+	
+}
+
+
+def write_plugin(
+	root		: Path,
+	name		: str,
+	onload		: str = "pass",
+	unload		: str = "pass",
+	init		: str = "",
+	mpm			: Iterable[str] = (),
+	entry		: str = "main:P",
+	entry_body	: str | None = None,
+) -> Path:
+	
+	"""在 root 下造一个插件包 返回插件目录"""
+	
+	plugin_root = Path(root) / name
+	plugin_root.mkdir(parents=True, exist_ok=True)
+	
+	deps = ", ".join(f'"{dep}"' for dep in mpm)
+	
+	(plugin_root / "manifest.toml").write_text(
+		f'entry = "{entry}"\n'
+		f'[metadata]\n'
+		f'name = "{name}"\n'
+		f'version = "0.1.0"\n'
+		f'[dependence]\n'
+		f'pip = []\n'
+		f'mpm = [{deps}]\n',
+		encoding="utf-8",
+	)
+	
+	(plugin_root / "__init__.py").write_text(init, encoding="utf-8")
+	
+	if entry_body is None:
+		entry_body = (
+			"from miaoli_plugin import BasePlugin\n"
+			"\n"
+			"\n"
+			"class P(BasePlugin):\n"
+			"\n"
+			f"\tasync def onload(self) -> None:\n"
+			f"\t\t{onload}\n"
+			"\n"
+			f"\tasync def unload(self) -> None:\n"
+			f"\t\t{unload}\n"
+		)
+	
+	(plugin_root / "main.py").write_text(entry_body, encoding="utf-8")
+	
+	return plugin_root
+
+
+def make_descriptor(plugin_root: Path, config: Dict[str, Any] | None = None) -> Dict[str, Any]:
+	
+	"""造一个 load_all 用的 descriptor"""
+	
+	return {"path": str(plugin_root), "config": {} if config is None else config}

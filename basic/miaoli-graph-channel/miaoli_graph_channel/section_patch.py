@@ -2,7 +2,7 @@ from langgraph._internal._typing	import MISSING
 from langgraph.channels.base		import BaseChannel
 from langgraph.errors				import EmptyChannelError
 
-from typing	import Any, Dict, Optional, Sequence, get_origin
+from typing	import Any, Dict, Optional, Sequence, Tuple, get_origin
 
 
 class SectionPatch(BaseChannel):
@@ -10,8 +10,11 @@ class SectionPatch(BaseChannel):
 	"""
 	按 id 打补丁的段落字典
 	
-	值：  {"identity": "你是喵璃", "style": "简短些"}
-	更新：{"identity": "...", "style": None}
+	值：  {"identity": ("你是喵璃", 100), "style": ("简短些", 200)}
+	更新：{"identity": ("...", 100), "style": None}
+	
+	每段的值是 (文本, order) 元组：order 由插件自己声明注入位置，小的在前。
+	None 仍表示删除该 key。
 	"""
 	
 	__slots__ = ("value",)
@@ -29,20 +32,20 @@ class SectionPatch(BaseChannel):
 	
 	@property
 	def ValueType(self) -> Any:
-		return Dict[str, str]
+		return Dict[str, Tuple[str, int]]
 	
 	@property
 	def UpdateType(self) -> Any:
-		return Dict[str, Optional[str]]
+		return Dict[str, Optional[Tuple[str, int]]]
 	
-	def get(self) -> Dict[str, str]:
+	def get(self) -> Dict[str, Tuple[str, int]]:
 		
 		if self.value is MISSING:
 			raise EmptyChannelError()
 		
 		return dict(self.value)
 	
-	def update(self, values: Sequence[Dict[str, Optional[str]]]) -> bool:
+	def update(self, values: Sequence[Dict[str, Optional[Tuple[str, int]]]]) -> bool:
 		
 		# 复制一份 self.value 副本
 		value_snapshot = {} if self.value is MISSING else dict(self.value)

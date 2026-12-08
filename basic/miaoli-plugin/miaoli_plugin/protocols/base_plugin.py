@@ -1,48 +1,71 @@
-from ..models	import PluginSpec, PluginManifest
-from ..utils	import remove_package
+from ..models	import PluginManifest
+from ..runtimes	import PluginContext
 
 from abc	import ABC, abstractmethod
+from inspect	import isawaitable
+from typing		import Self
 
 
 class BasePlugin(ABC):
 	
-	spec	: PluginSpec
+	ctx		: PluginContext
 	manifest: PluginManifest
 
 	@abstractmethod
 	async def onload(self) -> None: ...
-	
 	@abstractmethod
 	async def unload(self) -> None: ...
-
-	async def __onload__(
-		self,
-		spec	: PluginSpec,
-		manifest: PluginManifest,
-		
-	) -> None:
+	
+	@classmethod
+	async def __onload__(cls, ctx: PluginContext, manifest: PluginManifest) -> Self:
 		
 		"""
 		框架内调用的加载逻辑
 		自动挂载 spec 与 manifest 实例属性
 		"""
 		
-		self.spec		= spec
-		self.manifest	= manifest
+		# 实例化插件
+		instance = cls()
 		
-		await self.onload()
+		# 注入插件运行所需内容
+		instance.ctx		= ctx
+		instance.manifest	= manifest
+		
+		# 真正加载生命周期
+		await instance.onload()
+		
+		# 返回实例
+		return instance
 	
 	async def __unload__(self) -> None:
 		
-		"""
-		框架内调用的卸载转发
-		自动清理 sys.module 对于 name 的残留 (无条件)
-		"""
+		"""框架内调用的卸载转发"""
 		
-		# 无条件清理 sys.modules
-		try:
-			await self.unload()
-		finally:
-			remove_package(self.manifest.metadata.name)
+		exceptions = []
+		
+		# 先安全清理插件自己的东西
+		try: await self.unload()
+		except Exception as exc: exceptions.append(exc)
+		
+		# 再安全逆序清理 ctx.disposers 的东西
+		for disposer in reversed(self.ctx.disposers):
+			
+			# 异步同步混用
+			try:
+				output = disposer()
+				if isawaitable(output):
+					await output
+			
+			# 错误丢到 exceptions
+			except Exception as exc:
+				exceptions.append(exc)
+			
+			# 上面有 await
+			if disposer in self.ctx.disposers:
+				self.ctx.disposers.remove(disposer)
+		
+		# 如果有报错则合并为 ExceptionGroup
+		if exceptions:
+			raise ExceptionGroup("插件卸载期间发生错误", exceptions)
 		
 		return None

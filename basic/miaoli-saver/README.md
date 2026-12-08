@@ -4,7 +4,14 @@
 
 ## 安装
 
-需要 Python >= 3.12。
+需要 Python >= 3.12，依赖会自动安装：
+
+- `langgraph>=1.2.12`
+- `langchain-core>=1.6.5`
+- `langgraph-checkpoint-sqlite>=3.1.1`（`SQLiteAdapter` 用）
+- `langgraph-checkpoint-postgres>=3.1.2`（`PostgresqlAdapter` 用）
+- `aiosqlite>=0.22.1`（`SQLiteAdapter` 用）
+- `psycopg>=3.3.6` / `psycopg-pool>=3.3.3`（`PostgresqlAdapter` 用）
 
 ```bash
 pip install miaoli-saver

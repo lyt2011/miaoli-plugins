@@ -1,1 +1,0 @@
-def clone_manifest(base: str, plugin: str) -> PluginManie

@@ -3,10 +3,10 @@ from ..errors	import (
 	DependenceMissingError,
 )
 
-from typing	import Dict, List
+from typing	import Dict, Iterable, List
 
 
-def tpsort(data: Dict[str, List[str]]) -> List[str]:
+def tpsort(data: Dict[str, Iterable[str]]) -> List[str]:
 	
 	"""将 data 进行检查后拓扑排序 返回依赖在前的列表"""
 	
@@ -16,12 +16,12 @@ def tpsort(data: Dict[str, List[str]]) -> List[str]:
 		if lost := {dep for dep in deps if dep not in data}:
 			missing[name] = lost
 	
+	# 有缺失依赖直接一坨抛出去
 	if missing:
 		raise DependenceMissingError(missing=missing)
 	
-	
-	replaced = []
-	data_copy = {name: set(deps) for name, deps in data.items()} # 深拷贝顺便去重
+	replaced	= []
+	data_copy	= {name: set(deps) for name, deps in data.items()} # 深拷贝顺便去重
 	
 	while data_copy:
 		

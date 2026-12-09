@@ -9,7 +9,7 @@ import importlib.util
 import sys
 
 
-def prepare_plugin(path: Path, manifest: PluginManifest) -> type[BasePlugin]:
+def prepare_plugin(path: str, manifest: PluginManifest) -> type[BasePlugin]:
 	
 	"""准备单个插件包 返回 type[BasePlugin]"""
 	
@@ -18,11 +18,14 @@ def prepare_plugin(path: Path, manifest: PluginManifest) -> type[BasePlugin]:
 	entry_module	= manifest.module
 	package_name	= manifest.metadata.name
 	
+	# 路径统一用 Path 处理
+	plugin_root = Path(path)
+	
 	# 用 path 造 ModuleSpec 对象
 	module_spec = importlib.util.spec_from_file_location(
 		package_name,
-		str(path / "__init__.py"),
-		submodule_search_locations=[str(path)]
+		str(plugin_root / "__init__.py"),
+		submodule_search_locations=[str(plugin_root)]
 	)
 
 	# 用 ModuleSpec 造 ModuleType 实例
@@ -44,6 +47,6 @@ def prepare_plugin(path: Path, manifest: PluginManifest) -> type[BasePlugin]:
 	# 拿入口类 校验入口类存在性与类型
 	cls = getattr(module, entry_attr, None)
 	if not isinstance(cls, type) or not issubclass(cls, BasePlugin):
-		raise EntryPointNotFound(path=str(path), name=package_name, entry=manifest.entry)
+		raise EntryPointNotFound(path=path, name=package_name, entry=manifest.entry)
 
 	return cls

@@ -7,73 +7,57 @@
 
 > **提交前**：重写本文件的「当前版本」一节，把这次改动写进去。
 
-## v1.4.0 - 2026-12-08
+## v1.5.0 - 2026-12-09
 
-`miaoli-plugin` 的 `spec` 又改回 `ctx` 并整体重构（破坏性），`miaoli-graph-channel` 段值改成 `(文本, order)` 元组，新增 `miaoli-disposer-stack` 包，删掉 `miaoli-plugin-manager` 草稿，测试与 README 一并补齐。
+`miaoli-plugin` 插件上下文（`ctx`）彻底重构（破坏性）：去掉外部 `extra` 注入，改成插件自己 `provide` / `require` 共享服务；`ctx` 改名为 `context`，`PluginContext` 只保留 `_services` / `_disposers` 两个私有字段；`LoadingRecord` 改名 `CollectedResult`，收集逻辑拆出 `collect_plugin`；`instances` 从元组改成字典。测试同步修到全绿。
 
 ### Changed
 
-- **`miaoli-plugin` 的 `spec` 又改回 `ctx`（破坏性）**
-  v1.3.0 刚从 `ctx` 改成 `spec`，这次改回去。`PluginSpec` 改名 `PluginContext`，并从 pydantic 模型换成 `dataclass`，字段变为 `root: Path` / `extra: Optional[Dict[str, Any]]` / `config: Dict[str, Any]` / `disposers: List[Disposer]`；`enabled` 字段彻底删除，`path` 改名 `root`（`basic/miaoli-plugin/miaoli_plugin/runtimes/plugin_context.py`）。
-  同步改动：`BasePlugin.spec` → `BasePlugin.ctx`（`basic/miaoli-plugin/miaoli_plugin/protocols/base_plugin.py`）；`PluginRecord` 改名 `LoadingRecord`（`NamedTuple`，字段 `root` / `config` / `manifest`，`basic/miaoli-plugin/miaoli_plugin/runtimes/loading_record.py`）；`load_all(descriptors)` 不再把入参 `dict` 校验成 `PluginSpec`，直接读原始 `dict` 的 `path` 与 `config` 两个键（`basic/miaoli-plugin/miaoli_plugin/loader.py`）。
-- **`PluginEntry` 模型删除，`manifest.toml` 的 `[entry]` 表改成顶层字符串 `entry = "模块:类名"`（破坏性）**
-  `PluginManifest.entry` 从 `PluginEntry` 类型改成 `str`，新增 `module` / `attr` 两个 property，用本地正则 `ENTRY_POINT_PATTERN`（`r'(?P<module>\w+(?:\.\w+)*)\s*(?::\s*(?P<attr>\w+))?\s*$'`）解析；`@model_validator(mode="after") check_entry_format` 匹配失败抛 `ValueError("无法匹配 entry 入口点")`，缺 attr 抛 `ValueError("entry 必须带有 attr")`（`basic/miaoli-plugin/miaoli_plugin/models/plugin_manifest.py`）。不再用 `importlib.metadata.EntryPoint`（从未采用过，它的元组下标接口在 3.12 已弃用），改用本地正则；正则的 `module` 段也收紧过，拒绝尾部/连续点、拒绝带点的方法名、拒绝 extras `[x]`。`EntryPointNotFound` 参数随之改成 `(path, name, entry)`（`basic/miaoli-plugin/miaoli_plugin/errors/entry_point_not_found.py`）。
-- **`BasePlugin.__onload__` 改成 `@classmethod`**
-  原来是对已存在实例注入属性，现在是 `cls()` 自己实例化、注入 `ctx` / `manifest`、`await instance.onload()`、返回实例；`load_plugin` 相应改成 `await cls.__onload__(ctx=..., manifest=...)`（`basic/miaoli-plugin/miaoli_plugin/protocols/base_plugin.py`、`basic/miaoli-plugin/miaoli_plugin/core/load_plugin.py`）。
-- **`BasePlugin.__unload__` 新增 disposer 执行**
-  `await self.unload()` 之后逆序执行 `self.ctx.disposers`，同步/异步按 `isawaitable` 判断，每个执行完移除；所有异常合并成 `ExceptionGroup("插件卸载期间发生错误", ...)` 抛出。`sys.modules` 的清理从 `__unload__` 里移出，改由 `PluginLoader.unload_all` 统一做（`basic/miaoli-plugin/miaoli_plugin/loader.py`）。
-- **`utils.read_manifest` / `utils.remove_package` 删除，改成 `utils.remove_module(name)`**
-  `remove_module` 清 `name` 与所有 `name.` 前缀的子模块；`utils.__all__` 现在是 `("tpsort", "remove_module")`（`basic/miaoli-plugin/miaoli_plugin/utils/remove_module.py`、`basic/miaoli-plugin/miaoli_plugin/utils/__init__.py`）。
-- **`load_all` 改成两阶段**
-  先遍历读 manifest + 重名检测（无副作用），再按拓扑序 prepare+load；单个插件失败只打日志 + `remove_module` + 跳过，不整体抛错（`basic/miaoli-plugin/miaoli_plugin/loader.py`）。
-- **`PluginDependence.pip` / `mpm` 从 `List[str]` 改成 `Set[str]`**
-  清单里重复写的依赖会自动去重；`tpsort` 的入参类型也从 `Dict[str, List[str]]` 放宽到 `Dict[str, Iterable[str]]`（`basic/miaoli-plugin/miaoli_plugin/models/plugin_dependence.py`、`basic/miaoli-plugin/miaoli_plugin/utils/tpsort.py`）。
-- **`miaoli-graph-channel` 的 `SectionPatch` 段值从 `str` 改成 `(文本, order)` 元组（破坏性）**
-  `ValueType` / `UpdateType` / `get` / `update` 同步改成 `Dict[str, Tuple[str, int]]` 与 `Optional[...]`；`order` 只是给下游渲染的约定字段，本包不排序，原样存原样取（`basic/miaoli-graph-channel/miaoli_graph_channel/section_patch.py`）。
+- **`ctx` 改名为 `context`，`PluginContext` 字段全部私有化（破坏性）**
+  `BasePlugin.ctx` 改名 `BasePlugin.context`（`basic/miaoli-plugin/miaoli_plugin/protocols/base_plugin.py`）。`PluginContext` 从 `dataclass` 字段 `root` / `extra` / `config` / `disposers` 改成只剩两个：`_services: Dict[str, Any]` / `_disposers: List[Disposer]`，都以 `_` 开头，表示**归框架管理、插件可改但不保证逻辑**。`root` / `config` 不再进 ctx，改挂在插件实例上（`instance.root` / `instance.config`）。`frozen=True` 保留（只防重新绑定，防不住 `.clear()` / `.append()`，所以靠 `_` 前缀标明内部件）（`basic/miaoli-plugin/miaoli_plugin/runtimes/plugin_context.py`）。
+- **`services` 字典改为跨插件共享（破坏性）**
+  `load_all` 建一份 `_services` 字典，每个插件 `PluginContext.shared(self._services)` 引用**同一个**字典；A 插件 `provide` 的服务，B 插件在 A 之后加载就能 `require` 到。`disposers` 仍每插件各一份（`basic/miaoli-plugin/miaoli_plugin/loader.py`、`runtimes/plugin_context.py`）。
+- **`LoadingRecord` 改名 `CollectedResult`（破坏性）**
+  `runtimes/loading_record.py` 改名为 `runtimes/collected_result.py`；`CollectedResult` 是 `NamedTuple(root: str, config: Dict[str, Any], manifest: PluginManifest)`，带 `name`（取 `manifest.metadata.name`）/ `dependence`（取 `manifest.dependence`）两个 property。NamedTuple 与裸 tuple 等价（可下标 / 解包 / 迭代），不额外占内存；名字只存在 `manifest.metadata.name` 里，避免 dict 键与 manifest 名字双重真相不一致（`basic/miaoli-plugin/miaoli_plugin/runtimes/collected_result.py`）。
+- **`collect_plugin` 从 `load_all` 拆出（破坏性）**
+  新增 `core/collect_plugin.py`：`collect_plugin(root: str, config: Dict[str, Any]) -> CollectedResult`，**单个插件**读 manifest、纯收集不查重。`load_all` 遍历 descriptor 逐个调它，边收集边建 `name -> CollectedResult` 映射表，**重名在 `load_all` 里抛 `PluginSameNameError`**（`basic/miaoli-plugin/miaoli_plugin/core/collect_plugin.py`、`loader.py`）。
+- **`BasePlugin.__onload__` 改成多参数（破坏性）**
+  签名从 `(cls, ctx=..., manifest=...)` 改成 `(cls, root, config, context, manifest)`，`load_plugin` 相应改成 `await cls.__onload__(root=..., config=..., context=..., manifest=...)`；`__onload__` 里把四个值挂到实例上（`basic/miaoli-plugin/miaoli_plugin/protocols/base_plugin.py`、`core/load_plugin.py`）。
+- **`PluginLoader.instances` 从元组改成字典（破坏性）**
+  现在是 `name -> BasePlugin 实例` 的**字典副本**（`dict(self._instances)`），顺序即加载顺序；原先是只读元组。`unload_all` 改成按 `reversed(list(self._instances.items()))` 逆序卸载（`basic/miaoli-plugin/miaoli_plugin/loader.py`）。
+- **`unload_all` 卸载后清服务注册表**
+  卸载完所有插件后若 `_services` 还有残留服务，打一条 warning 并清空，避免下次 `load_all` 拿到脏数据（`basic/miaoli-plugin/miaoli_plugin/loader.py`）。
 
 ### Added
 
-- **`PluginLoader(context_extra=...)` 依赖注入 + `PluginContext.extra` + `__getattr__` 兜底（新功能）**
-  宿主把一个 `Dict[str, Any]` 服务字典交给 `PluginLoader`，`load_all` 时浅拷贝一份塞进每个插件的 `PluginContext.extra`，插件既可用 `self.ctx.extra[key]`，也可直接 `self.ctx.key`（走 `__getattr__` 兜底）。目的：让插件**正向**从宿主拿服务，不必再反向 `from miaoli_bot.api import ...` 摸全局单例（`basic/miaoli-plugin/miaoli_plugin/loader.py`、`basic/miaoli-plugin/miaoli_plugin/runtimes/plugin_context.py`）。
-  - 传 `dict`：`load_all` 里**每插件各浅拷贝一份**，插件之间塞的键互不可见，也污染不到 loader 模板；值（如注册表）仍是**同一对象共享**，注册内容宿主实时可见。
-  - 传 `None` / 不传：`ctx.extra` 保持 `None`，不擅自改成 `{}`，loader 与 ctx 两边状态一致。
-  - `__init__` **只存引用不复制**，热重载时**原地改**该字典即生效。
-  - `__getattr__`：真实字段优先，其次查 `extra`，查不到抛 `AttributeError`；双下划线名字直接 `AttributeError`，避免被 `copy` / `pickle` 等当成特殊方法劫持。
-- **新增 `miaoli_plugin/types/`**：`types/disposer.py` 定义 `Disposer = Callable[[], Awaitable[None] | None]`，给 `PluginContext.disposers` 和 `__unload__` 用（`basic/miaoli-plugin/miaoli_plugin/types/`）。
-- **`basic/miaoli-plugin/tests/` 补到 42 个用例**：`test_plugin_manifest.py`（12 个，入口点正则与清单校验）、`test_tpsort.py`（11 个）、`test_loader.py`（19 个，加载 / 卸载 / 重名 / disposer）。
-- **新增 `basic/miaoli-plugin/tests/cases/`** 放共享测试数据：`tpsort_cases.py` / `manifest_cases.py` / `loader_cases.py`，一个 py 文件放一类示例，供多个测试文件复用。
-- **新包 `basic/miaoli-disposer-stack/`（0.1.0）**：`DisposerStack`，同步/异步 disposer 混用的 LIFO 清理栈，`add()` 返回只做移除的 cancel，`aclose()` 逆序执行、异常合并成 `ExceptionGroup`，无第三方依赖。
-- **`basic/miaoli-plugin-cli/`（草稿，占位）**：没有 `pyproject.toml`，`cli.py` 是 0 字节空文件，还没有任何功能。
+- **`PluginContext.provide(name, value)`（新功能）**
+  注册服务；**重名直接抛 `ServiceSameNameError`**（不静默覆盖）；内部自动挂一个 disposer（调用时把该服务从 `_services` 移除），走统一的 `add_disposer` 入口，`provide` 的 disposer **不暴露撤销器**（禁止提前撤销）（`basic/miaoli-plugin/miaoli_plugin/runtimes/plugin_context.py`）。
+- **`PluginContext.require(name, check)`（新功能）**
+  取服务；`check` 必填无默认。`check=False` 时缺服务抛 `NoServiceError`；`check=True` 时缺服务返回哨兵 `NoService`（不报错，调用方自己判断）。用 `NoService` 哨兵解决「服务值本身是 `None`」被误判为不存在的问题（`basic/miaoli-plugin/miaoli_plugin/runtimes/plugin_context.py`）。
+- **`PluginContext.add_disposer(disposer)`（新功能）**
+  追加 disposer 到 `_disposers`，返回一个「撤销器」；调用撤销器可提前把该 disposer 从列表移除（按相等性 `remove`，幂等，不在列表里则无操作）（`basic/miaoli-plugin/miaoli_plugin/runtimes/plugin_context.py`）。
+- **`PluginContext.shared(services)` 工厂方法（新功能）**
+  构造一个 `_services` 引用外部共享字典的上下文，供 `load_all` 让所有插件共享同一份注册表；内部 `return cls(services)` 位置传参，不碰 `object.__setattr__` 魔法（`basic/miaoli-plugin/miaoli_plugin/runtimes/plugin_context.py`）。
+- **新增 `miaoli_plugin/sentinels/`**：`sentinels/no_service.py` 定义 `NoService = object()` 哨兵，供 `require` 用（`basic/miaoli-plugin/miaoli_plugin/sentinels/`）。
+- **新增 `NoServiceError` / `ServiceSameNameError`**：`errors/no_service.py`（`NoServiceError(RuntimeError)`）、`errors/service_same_name.py`（`ServiceSameNameError(RuntimeError)`），均从 `miaoli_plugin.errors` 导出（`basic/miaoli-plugin/miaoli_plugin/errors/`）。
+- **测试补到 42 个用例全绿**：修掉 13 个仍用旧 API 的用例——`instances` 元组→字典（6 个 `== ()` 改 `== {}`、`isinstance` 改 `dict`）、`instance.ctx`→`instance.context` 且 `PluginContext(root=...)`→`PluginContext()`、`instances[0]`→`instances["plain"]`、拓扑序断言 `instances` 迭代改 `.values()`（`basic/miaoli-plugin/tests/test_loader.py`）。
 
 ### Removed
 
-- **`basic/miaoli-plugin-manager/` 整个目录删了**：原来就是草稿，没有 `pyproject.toml`。
-- `utils/read_manifest.py` / `utils/remove_package.py`，由 `remove_module` 取代；`models/plugin_entry.py`；`models/plugin_spec.py`；`runtimes/plugin_record.py`。
-- `basic/miaoli-plugin/tests/test_remove_package.py`：`remove_package` 已经不存在。
-
-### Fixed
-
-- **`PluginContext` 的 `field(...)` 与 `__getattr__` 判断写反，整个包 import 不了 / 兜底永远失效**
-  `root: Path = field(...)` 给 `field()` 传了位置参数，`TypeError: field() takes 0 positional arguments`，`import miaoli_plugin` 直接崩；`__getattr__` 里写成 `if isinstance(extra, dict) or name not in extra: raise`，只要 `extra` 是字典就 raise，`self.ctx.xxx` 永远拿不到。分别改成 `field()` 与 `if not isinstance(extra, dict) or ...`；顺带把裸 `except:` 收窄成 `except AttributeError:`，免得吞掉 `KeyboardInterrupt`（`basic/miaoli-plugin/miaoli_plugin/runtimes/plugin_context.py`）。
-- **`loader.py` 的 except 块会删错插件的 `sys.modules` / 直接崩**
-  重构过程中 `except` 块里一度写成 `instance.manifest.metadata.name`，但 `instance` 是在同一个 `try` 里才赋值的：`prepare_plugin` 失败时 `instance` 还没绑定，直接 `UnboundLocalError`；更阴的是前面有插件加载成功时，`instance` 还绑着上一个插件，会删错插件的 `sys.modules`。改成 `remove_module(manifest.metadata.name)`（`manifest` 在 `try` 外就有）（`basic/miaoli-plugin/miaoli_plugin/loader.py`）。
+- **`PluginLoader(context_extra=...)` 依赖注入整个删掉（破坏性）**
+  不再由宿主塞一份共享字典进 ctx，改由插件自己 `provide` / `require`。连带删除：`PluginContext.extra` 字段、`PluginContext.__getattr__` 兜底（`self.ctx.xxx` 取 extra 的写法彻底没了）、`loader.py` 里 `context_extra` 的浅拷贝逻辑（`basic/miaoli-plugin/miaoli_plugin/loader.py`、`runtimes/plugin_context.py`）。
+- `runtimes/loading_record.py`（改名 `collected_result.py`）、`runtimes` 里 `LoadingRecord` 导出。
 
 ### Docs
 
-- **7 份 README 全部对着代码重核**（有的改、有的确认与代码一致）。
-  - `basic/miaoli-plugin/README.md`：整份按新 API 重写——`ctx` / `PluginContext`（`root` / `config` / `disposers`）、顶层 `entry = "模块:类名"`、`load_all` 收原始 `dict`（只认 `path` / `config`）。
-  - `basic/miaoli-graph-channel/README.md`：段值示例改成 `(文本, order)` 元组；新增说明本包不排序、`order` 只是下游渲染约定（原 README 未涉及 order）。
-  - `basic/miaoli-disposer-stack/README.md`：`cancel` 语义写对——只移除不执行、按相等性 `remove`、返回 `None`（不是立即执行 / 不用 token / 异步 `cancel` 不返回协程）。
-  - `basic/miaoli-pipeline/README.md`：层表补全 `actions` 与 `utils` 的实际成员（`BaseNodeAction` / `Continue` / `Goto` / `GotoTarget` / `Abort`，`apply_deltas` / `merge_into_state` / `merge_into_updates`）。
-  - `basic/miaoli-saver/README.md`：安装段原本一条依赖都没写，补全 7 条依赖（`langgraph` / `langchain-core` / `langgraph-checkpoint-sqlite` / `langgraph-checkpoint-postgres` / `aiosqlite` / `psycopg` / `psycopg-pool`）及各自用途。
-  - `basic/miaoli-channel/README.md` / `basic/miaoli-tool/README.md`：逐条核对，确认与代码一致，未改动。
+- **`basic/miaoli-plugin/README.md` 整份按新 API 重写**：`ctx`→`context`、实例属性表（`root` / `config` / `manifest` / `context`）、`provide` / `require` / `add_disposer` 用法与语义表、`instances` 是字典、`collect_plugin` 与 `load_all` 查重的分工、`PluginContext` 只剩 `_services` / `_disposers` 两字段、内容表补 `sentinels` / `CollectedResult` / `NoServiceError` / `ServiceSameNameError`、结构树同步。
 
 ### Note
 
-- **破坏性**：`miaoli-plugin` 0.2.1 上 `spec` 又变回 `ctx`，`PluginSpec` 变 `PluginContext`（`dataclass`，字段 `root` / `extra` / `config` / `disposers`，**没有 `enabled`**），`manifest.toml` 的 `[entry]` 表要改成顶层 `entry = "模块:类名"`。老插件和老清单都不兼容。
-- 当前可安装的包：`miaoli-channel`、`miaoli-disposer-stack`、`miaoli-graph-channel`、`miaoli-pipeline`、`miaoli-plugin`、`miaoli-saver`、`miaoli-tool`（共 7 个，比 v1.3.0 多了 `miaoli-disposer-stack`）。
+- **破坏性**：`miaoli-plugin` 这次改动不兼容老插件——`self.ctx` 改 `self.context`，`self.ctx.config` / `self.ctx.root` 改 `self.config` / `self.root`，`context_extra` 注入与 `self.ctx.xxx` 点取服务全部删除，改用 `context.provide` / `context.require`。`manifest.toml` 格式不变（仍是顶层 `entry = "模块:类名"`）。
+- 当前可安装的包：`miaoli-channel`、`miaoli-disposer-stack`、`miaoli-graph-channel`、`miaoli-pipeline`、`miaoli-plugin`、`miaoli-saver`、`miaoli-tool`（共 7 个）。
 - `basic/miaoli-plugin-cli` 是草稿，没有 `pyproject.toml`，不可安装。
-- 包版本号：`miaoli-plugin` 提到 `0.4.0`（PyPI 上 0.3.0 是 12-08 的旧包、不含本次改动；本次新增 `context_extra` 注入、修 `PluginContext` 两个致命 bug、补顶层导出 `PluginContext`），其余包版本不变。仓库版本号 `v1.4.0` 与包版本号无关。
+- 包版本号：`miaoli-plugin` 提到 `0.5.0`（PyPI 上 0.4.0 是 12-08 的旧包、不含本次重构；本次是破坏性重构），其余包版本不变。仓库版本号 `v1.5.0` 与包版本号无关。
 - `miaoli_plugin` 的根导出 `PluginLoader` / `BasePlugin` / `PluginContext`，其余走子包；`tpsort` 在 `miaoli_plugin.utils` 下，与 `remove_module` 同级。
 - `__init__.py` 不写 docstring；`__all__` 用元组，按来源分组、组间留 `#` 注释；叶子模块不写 `__all__`。
 - `manifest.toml` 必须是 UTF-8 无 BOM —— TOML 规范如此，`tomllib` 遇 BOM 直接报错，本包不加兼容层。

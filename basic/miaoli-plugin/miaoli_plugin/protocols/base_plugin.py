@@ -8,7 +8,9 @@ from typing		import Self
 
 class BasePlugin(ABC):
 	
-	ctx		: PluginContext
+	root	: str
+	config	: dict
+	context	: PluginContext
 	manifest: PluginManifest
 
 	@abstractmethod
@@ -17,18 +19,26 @@ class BasePlugin(ABC):
 	async def unload(self) -> None: ...
 	
 	@classmethod
-	async def __onload__(cls, ctx: PluginContext, manifest: PluginManifest) -> Self:
+	async def __onload__(
+		cls,
+		root	: str,
+		config	: dict,
+		context	: PluginContext,
+		manifest: PluginManifest,
+	) -> Self:
 		
 		"""
 		框架内调用的加载逻辑
-		自动挂载 spec 与 manifest 实例属性
+		自动挂载 root / config / context / manifest 实例属性
 		"""
 		
 		# 实例化插件
 		instance = cls()
 		
 		# 注入插件运行所需内容
-		instance.ctx		= ctx
+		instance.root		= root
+		instance.config		= config
+		instance.context	= context
 		instance.manifest	= manifest
 		
 		# 真正加载生命周期
@@ -47,8 +57,8 @@ class BasePlugin(ABC):
 		try: await self.unload()
 		except Exception as exc: exceptions.append(exc)
 		
-		# 再安全逆序清理 ctx.disposers 的东西
-		for disposer in reversed(self.ctx.disposers):
+		# 再安全逆序清理 context._disposers 的东西
+		for disposer in reversed(self.context._disposers):
 			
 			# 异步同步混用
 			try:
@@ -61,8 +71,8 @@ class BasePlugin(ABC):
 				exceptions.append(exc)
 			
 			# 上面有 await
-			if disposer in self.ctx.disposers:
-				self.ctx.disposers.remove(disposer)
+			if disposer in self.context._disposers:
+				self.context._disposers.remove(disposer)
 		
 		# 如果有报错则合并为 ExceptionGroup
 		if exceptions:

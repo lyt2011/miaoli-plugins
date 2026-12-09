@@ -1,15 +1,12 @@
-from .core		import prepare_plugin, load_plugin, unload_plugin
+from .core		import collect_plugin, prepare_plugin, load_plugin, unload_plugin
 from .errors	import PluginSameNameError
-from .models	import PluginManifest
 from .protocols	import BasePlugin
-from .runtimes	import LoadingRecord, PluginContext
+from .runtimes	import CollectedResult, PluginContext
 from .utils		import remove_module, tpsort
 
-from pathlib	import Path
-from typing	import Any, Dict, List, Optional, Tuple
+from typing	import Any, Dict, List
 
 import logging
-import tomllib
 
 
 LOGGER = logging.getLogger(__name__)
@@ -17,77 +14,63 @@ LOGGER = logging.getLogger(__name__)
 
 class PluginLoader:
 	
-	_instances		: List[BasePlugin]
-	_context_extra	: Optional[Dict[str, Any]]
+	"""插件加载器"""
 	
-	def __init__(self, context_extra: Optional[Dict[str, Any]] = None) -> None:
+	_services	: Dict[str, Any]
+	_instances	: Dict[str, BasePlugin]
+	
+	
+	def __init__(self) -> None:
 		
-		self._instances		= []
-		self._context_extra	= context_extra
+		self._services	= {}
+		self._instances	= {}
 	
 	@property
-	def instances(self) -> Tuple[BasePlugin, ...]:
-		return tuple(self._instances)
+	def instances(self) -> Dict[str, BasePlugin]:
+		return dict(self._instances)
 	
 	async def load_all(self, descriptors: List[Dict[str, Any]]) -> None:
 		
-		# 加载中的 manifest.metadata.name -> LoadingRecord 映射表
-		records: Dict[str, LoadingRecord] = {}
+		# 构建 name -> CollectedResult 映射表 同时做重名检测
+		collections: Dict[str, CollectedResult] = {}
 		
-		# 准备 manifest 并检测重名 无副作用
 		for descriptor in descriptors:
 			
-			plugin_root		= Path(descriptor["path"])
-			manifest_toml	= plugin_root / "manifest.toml"
-		
-			# 校验 manifest.toml 文件路径
-			if not manifest_toml.is_file():
-				raise FileNotFoundError(f"{plugin_root} 没有 manifest.toml")
+			# 收集单个插件 -> CollectedResult
+			result = collect_plugin(descriptor["path"], descriptor.get("config", {}))
 			
-			# 读取 manifest.toml -> PluginManifest
-			with open(manifest_toml, mode="rb") as file:
-				manifest = PluginManifest.model_validate(tomllib.load(file))
+			# 重名直接报错而不是静默覆盖
+			if result.name in collections:
+				raise PluginSameNameError(name=result.name)
 			
-			# 重名检测
-			if manifest.metadata.name in records:
-				raise PluginSameNameError(name=manifest.metadata.name)
-			
-			# 构建 LoadingRecord 记录 prepared manifest.metadata.name 作为键
-			records[manifest.metadata.name] = LoadingRecord(
-				root=plugin_root, config=descriptor.get("config", {}), manifest=manifest)
+			collections[result.name] = result
 		
 		# 拓扑序加载
-		for name in tpsort({name: rec.manifest.dependence.mpm for name, rec in records.items()}):
+		for name in tpsort({name: result.dependence.mpm for name, result in collections.items()}):
 			
-			# 短名引用
-			root		= records[name].root
-			config		= records[name].config
-			manifest	= records[name].manifest
+			# 对于已加载的跳过加载
+			if name in self._instances:
+				continue
 			
-			# extra 传 dict 时每插件浅拷贝一份
-			extra = self._context_extra
-			if extra is not None:
-				extra = dict(extra)
+			root		= collections[name].root
+			config		= collections[name].config
+			manifest	= collections[name].manifest
 			
-			# 构建 PluginContext -> ctx
-			ctx = PluginContext(root=root, config=config, extra=extra)
+			# 单独构建上下文 services 引用自 load_all 顶部
+			context = PluginContext.shared(self._services)
 			
 			# 安全的插件准备、加载与回退
 			try:
 				cls			= prepare_plugin(root, manifest)
-				instance	= await load_plugin(cls=cls, ctx=ctx, manifest=manifest)
-				
+				instance	= await load_plugin(cls, root, config, context, manifest)
+			
+			# 失败只移除 sys.modules + 打日志 不做额外回退
 			except Exception as exc:
-				
-				# 无条件移除 sys.modules 引用 (prepare 失败时 instance 还没赋值)
-				remove_module(manifest.metadata.name)
-		
-				# 报日志而不是抛错
-				LOGGER.exception(f"插件 {manifest.metadata.name}"
-					f"({name}) 加载失败: {type(exc).__name__}: {exc}")
+				remove_module(name)
+				LOGGER.exception(f"插件 {name}({root}) 加载失败")
 			
 			else:
-				self._instances.append(instance)
+				self._instances[name] = instance
 		
 		return None
 	
@@ -98,21 +81,20 @@ class PluginLoader:
 		报错会跳过该插件的卸载 (无条件删 sys.modules)
 		"""
 		
-		# 直接翻转 self._instances 顺序 来源保证顺序
-		for instance in reversed(self._instances):
+		# 快照后逆序 卸载期间会 pop 不能边遍历边改
+		for name, instance in reversed(list(self._instances.items())):
 			
-			try:
-				await unload_plugin(instance)
+			# 安全的卸载插件 失败只打日志
+			try: await unload_plugin(instance)
+			except Exception: LOGGER.exception(f"插件 {name}({instance.root}) 卸载失败")
 			
-			except Exception:
-				LOGGER.exception(f"插件 "
-					f"{instance.manifest.metadata.name}({instance.ctx.root}) 卸载失败")
-			
-			# 上面有 await 切出点 需要防御
-			if instance in self._instances:
-				self._instances.remove(instance)
-			
-			# 无条件移除 sys.modules 引用
+			# 无条件删除 self._instances 表并 remove_module
+			self._instances.pop(name, None) # 这里有默认值是因为上面有 await 切出点
 			remove_module(instance.manifest.metadata.name)
 		
-		return None
+		# 还有服务的话打一个日志
+		if self._services:
+			LOGGER.warning(f"服务注册表残留: {set(self._services)}")
+		
+		# 无条件清空注册表
+		self._services.clear()

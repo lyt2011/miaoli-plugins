@@ -49,19 +49,19 @@ def run(coro):
 def test_callable() -> None:
 	assert callable(PluginLoader)
 
-def test_instances_is_tuple(tmp_path: Path) -> None:
+def test_instances_is_dict(tmp_path: Path) -> None:
 	
-	"""测试 instances 属性返回元组 且是快照"""
+	"""测试 instances 属性返回字典副本 且是快照"""
 	
 	root	= write_plugin(tmp_path, "plain")
 	loader	= PluginLoader()
 	
-	assert loader.instances == ()
+	assert loader.instances == {}
 	
 	run(loader.load_all([make_descriptor(root)]))
 	
 	snapshot = loader.instances
-	assert isinstance(snapshot, tuple)
+	assert isinstance(snapshot, dict)
 	assert len(snapshot) == 1
 
 def test_load_success_registers_modules(tmp_path: Path) -> None:
@@ -77,16 +77,16 @@ def test_load_success_registers_modules(tmp_path: Path) -> None:
 
 def test_load_success_passes_context(tmp_path: Path) -> None:
 	
-	"""测试加载成功后 ctx 的 root 与 config 正确注入"""
+	"""测试加载成功后实例的 root 与 config 正确注入"""
 	
 	root	= write_plugin(tmp_path, "plain")
 	loader	= PluginLoader()
 	
 	run(loader.load_all([make_descriptor(root, {"k": 1})]))
 	
-	instance = loader.instances[0]
-	assert instance.ctx.root == root
-	assert instance.ctx.config == {"k": 1}
+	instance = loader.instances["plain"]
+	assert instance.root == str(root)
+	assert instance.config == {"k": 1}
 	assert instance.manifest.metadata.name == "plain"
 
 def test_unload_removes_modules(tmp_path: Path) -> None:
@@ -100,7 +100,7 @@ def test_unload_removes_modules(tmp_path: Path) -> None:
 	run(loader.unload_all())
 	
 	assert module_names("plain") == []
-	assert loader.instances == ()
+	assert loader.instances == {}
 
 def test_load_failure_does_not_raise(tmp_path: Path) -> None:
 	
@@ -111,7 +111,7 @@ def test_load_failure_does_not_raise(tmp_path: Path) -> None:
 	
 	run(loader.load_all([make_descriptor(root)]))
 	
-	assert loader.instances == ()
+	assert loader.instances == {}
 
 def test_load_failure_removes_modules(tmp_path: Path) -> None:
 	
@@ -148,7 +148,7 @@ def test_prepare_failure_removes_modules(tmp_path: Path) -> None:
 	
 	run(loader.load_all([make_descriptor(root)]))
 	
-	assert loader.instances == ()
+	assert loader.instances == {}
 	assert module_names("no_entry") == []
 
 def test_topological_order(tmp_path: Path) -> None:
@@ -162,7 +162,7 @@ def test_topological_order(tmp_path: Path) -> None:
 	# 故意先传依赖方
 	run(loader.load_all([make_descriptor(root_a), make_descriptor(root_b)]))
 	
-	assert [type(i).__module__ for i in loader.instances] == ["dep_b.main", "dep_a.main"]
+	assert [type(i).__module__ for i in loader.instances.values()] == ["dep_b.main", "dep_a.main"]
 
 def test_empty_descriptors() -> None:
 	
@@ -172,11 +172,11 @@ def test_empty_descriptors() -> None:
 	
 	run(loader.load_all([]))
 	
-	assert loader.instances == ()
+	assert loader.instances == {}
 	
 	run(loader.unload_all())
 	
-	assert loader.instances == ()
+	assert loader.instances == {}
 
 def test_missing_manifest(tmp_path: Path) -> None:
 	
@@ -209,7 +209,7 @@ def test_disposers_sync_and_async() -> None:
 	def sync_disposer() -> None: log.append("sync")
 	async def async_disposer() -> None: log.append("async")
 	
-	instance.ctx.disposers.extend([sync_disposer, async_disposer])
+	instance.context._disposers.extend([sync_disposer, async_disposer])
 	
 	run(instance.__unload__())
 	
@@ -226,7 +226,7 @@ def test_disposers_reverse_order() -> None:
 		
 		def disposer(index: int = index) -> None: log.append(index)
 		
-		instance.ctx.disposers.append(disposer)
+		instance.context._disposers.append(disposer)
 	
 	run(instance.__unload__())
 	
@@ -234,14 +234,14 @@ def test_disposers_reverse_order() -> None:
 
 def test_disposers_cleared() -> None:
 	
-	"""测试卸载后 ctx.disposers 被清空"""
+	"""测试卸载后 context._disposers 被清空"""
 	
 	instance = _bare_plugin()
-	instance.ctx.disposers.extend([lambda: None, lambda: None])
+	instance.context._disposers.extend([lambda: None, lambda: None])
 	
 	run(instance.__unload__())
 	
-	assert instance.ctx.disposers == []
+	assert instance.context._disposers == []
 
 def test_disposer_error_aggregated() -> None:
 	
@@ -252,14 +252,14 @@ def test_disposer_error_aggregated() -> None:
 	
 	def bad() -> None: raise ValueError("disposer boom")
 	
-	instance.ctx.disposers.extend([lambda: log.append("first"), bad, lambda: log.append("last")])
+	instance.context._disposers.extend([lambda: log.append("first"), bad, lambda: log.append("last")])
 	
 	with pytest.raises(ExceptionGroup) as info:
 		run(instance.__unload__())
 	
 	assert [type(exc) for exc in info.value.exceptions] == [ValueError]
 	assert log == ["last", "first"]
-	assert instance.ctx.disposers == []
+	assert instance.context._disposers == []
 
 def test_unload_error_aggregated() -> None:
 	
@@ -271,8 +271,8 @@ def test_unload_error_aggregated() -> None:
 		async def unload(self) -> None: raise RuntimeError("unload boom")
 	
 	instance = BadUnload()
-	instance.ctx = PluginContext(root=Path("."))
-	instance.ctx.disposers.append(lambda: (_ for _ in ()).throw(ValueError("disposer boom")))
+	instance.context = PluginContext()
+	instance.context._disposers.append(lambda: (_ for _ in ()).throw(ValueError("disposer boom")))
 	
 	with pytest.raises(ExceptionGroup) as info:
 		run(instance.__unload__())
@@ -291,7 +291,7 @@ def test_unload_error_still_unregisters(tmp_path: Path) -> None:
 	run(loader.load_all([make_descriptor(root)]))
 	run(loader.unload_all())
 	
-	assert loader.instances == ()
+	assert loader.instances == {}
 	assert module_names("unload_bad") == []
 
 
@@ -305,6 +305,6 @@ def _bare_plugin() -> BasePlugin:
 		async def unload(self) -> None: pass
 	
 	instance = Bare()
-	instance.ctx = PluginContext(root=Path("."))
+	instance.context = PluginContext()
 	
 	return instance

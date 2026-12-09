@@ -62,8 +62,14 @@ class MyPlugin(BasePlugin):
 
 插件目录里还得有一个 `__init__.py`（空文件也行）：加载时先把它当包执行，再按 `entry` 去 import 入口模块。
 
-`onload()` / `unload()` 里可以放心用 `self.ctx` 和 `self.manifest`，框架在调用前已经挂好了。
-`self.ctx` 是 `PluginContext`：`self.ctx.root` 是插件根目录（`Path`），`self.ctx.config` 是传进来的配置，`self.ctx.disposers` 是清理函数列表，`self.ctx.extra` 是宿主注入的共享服务字典（后两者见「插件机制」）。
+`onload()` / `unload()` 里可以放心用这几个实例属性，框架在调用前已经挂好了：
+
+| 属性 | 类型 | 说明 |
+| --- | --- | --- |
+| `self.root` | `str` | 插件根目录 |
+| `self.config` | `dict` | 传进来的配置 |
+| `self.manifest` | `PluginManifest` | 解析后的清单 |
+| `self.context` | `PluginContext` | 插件间的共享上下文（见「插件机制 → PluginContext」） |
 
 ### 加载
 
@@ -79,54 +85,59 @@ asyncio.run(loader.load_all([
 	{"path": "plugins/my_plugin", "config": {}},
 ]))
 
-for instance in loader.instances:
-	print(type(instance).__name__)
+for name, instance in loader.instances.items():
+	print(name, type(instance).__name__)
 
 asyncio.run(loader.unload_all())
 ```
 
 `load_all()` 收的是一批 descriptor，每个是**原始 dict，只认两个字段**：`path` 和 `config`。
-`path` 是插件目录，`config` 原样塞进 `PluginContext.config`。
+`path` 是插件目录，`config` 原样塞进 `PluginContext` 所属实例的 `self.config`。
 其它字段（包括 `enabled`）加载器**不读、不认**，传了也当没看见，不会据此跳过插件——要不要加载由调用方自己筛。
 
-### 注入共享服务（`context_extra`）
+`loader.instances` 是 `name -> BasePlugin 实例` 的**字典副本**，顺序即加载顺序。
 
-宿主如果要把自己的服务（工具注册表、配置、句柄……）交给所有插件，用 `PluginLoader(context_extra=...)` 注入一个字典：
+## 插件间共享服务（`PluginContext`）
 
-```python
-loader = PluginLoader(context_extra={
-	"register_tool": registry.register,	# 可以是任意对象：函数、注册表、句柄……
-})
-```
-
-插件侧两种读法，等价：
+插件之间通过 `PluginContext` 协作：一个插件「提供」服务，别的插件「取用」。所有插件共享**同一份**服务注册表。
 
 ```python
-self.ctx.extra["register_tool"](tool)	# 显式从 extra 字典取
-self.ctx.register_tool(tool)		# 通过 __getattr__ 兜底，点出来
+# 插件 A：提供一个服务
+class PluginA(BasePlugin):
+	async def onload(self) -> None:
+		self.context.provide("greeting", "hello from A")
+
+# 插件 B：取用 A 的服务
+class PluginB(BasePlugin):
+	async def onload(self) -> None:
+		text = self.context.require("greeting", check=False)	# 缺了会抛 NoServiceError
+		print(text)
 ```
 
 语义要点：
 
 | 事项 | 行为 |
 | --- | --- |
-| 传 `dict` | `load_all` 时**每个插件各浅拷贝一份**，插件 A 往 `ctx.extra` 塞的键，插件 B 看不到，也污染不到 loader 的模板 |
-| 值（如注册表） | **共享同一对象**，插件往里注册的东西宿主和其他插件实时可见（这正是想要的） |
-| 传 `None` / 不传 | `ctx.extra` 就是 `None`，两边状态一致，不会被偷偷变成 `{}`；此时 `self.ctx.xxx` 点任何 extra 键都抛 `AttributeError` |
-| 热重载 | `__init__` 只存引用不复制，**原地改**那个字典（`d["x"] = ...` / `d.update(...)`）即可生效；别 `d = {...}` 重新赋值，loader 还攥着旧对象 |
-| `__getattr__` 兜底 | 真实字段（`root` / `extra` / `config` / `disposers`）优先；只查 `extra`；查不到抛 `AttributeError`；**不代理双下划线**（`__xxx__` 一律 `AttributeError`，避免被 `copy` / `pickle` 之类当成特殊方法） |
+| `provide(name, value)` | 注册服务；**重名直接抛 `ServiceSameNameError`**（不静默覆盖）；自动挂一个 disposer，卸载时把该服务从注册表移除 |
+| `require(name, check)` | 取服务；`check=False` 时缺服务抛 `NoServiceError`；`check=True` 时缺服务返回哨兵 `NoService`（自己判断，不报错） |
+| 共享范围 | `load_all` 建一份注册表，所有插件共享；A 提供的服务，B 在 A 之后加载就能取到 |
+| 加载顺序 | 靠 `dependence.mpm` 拓扑排序保证；没声明依赖就取用别人的服务，可能因顺序不对而取不到 |
+| `add_disposer(disposer)` | 追加清理函数，返回一个「撤销器」；调用撤销器可提前把该 disposer 移出列表。`provide` 自动挂的 disposer 不暴露撤销器 |
+
+`PluginContext` 的两个字段 `_services` / `_disposers` 以 `_` 开头，表示**归框架管理**——你可以改，但改坏逻辑框架不负责。
 
 ## 加载语义
 
 | 行为 | 说明 |
 | --- | --- |
+| 收集阶段 | `load_all` 对每个 descriptor 调 `collect_plugin(root, config)` 读 `manifest.toml`，返回单个 `CollectedResult`（无副作用、还没 import 任何插件代码） |
+| 建表 + 查重 | `load_all` 边收集边把结果塞进 `name -> CollectedResult` 映射表，**重名抛 `PluginSameNameError`** |
 | 顺序 | 按 `dependence.mpm` 拓扑排序，**依赖在前** |
-| 两阶段 | 先遍历所有 descriptor 读 `manifest.toml` 并做重名检测（**无副作用、还没 import 任何插件代码**），再按拓扑序逐个 `prepare_plugin` + `load_plugin` |
-| 第一阶段出错 | 读 manifest / 校验 / 重名阶段出错，**直接抛异常中断整次 `load_all`**：`FileNotFoundError`（目录没有 `manifest.toml`）、`pydantic.ValidationError`（`entry` 格式非法等）、`PluginSameNameError`（重名）。此时还没加载任何插件，没有回滚问题 |
+| 第一阶段出错 | 读 manifest / 校验阶段出错，**直接抛异常中断整次 `load_all`**：`FileNotFoundError`（目录没有 `manifest.toml`）、`pydantic.ValidationError`（`entry` 格式非法等）、`PluginSameNameError`（重名）。此时还没加载任何插件，没有回滚问题 |
 | 第二阶段出错 | 单个插件 `prepare` 或 `onload` 出错：**打日志 + 无条件 `remove_module(name)` 清 `sys.modules` + 跳过该插件**，不中断其他插件，不回滚已加载的 |
 | 依赖缺失 / 成环 | `tpsort` 抛 `DependenceMissingError` / `DependenceCircularError`，在拓扑排序那一步（第二阶段之前），中断整次 `load_all` |
 | 卸载 | `unload_all()` 按**加载顺序的逆序**；单个插件卸载报错只记日志、继续卸下一个；无论如何都会从 `_instances` 移除并 `remove_module` |
-| `instances` | 只读元组，顺序即加载顺序 |
+| 服务注册表残留 | `unload_all()` 结束后若注册表还有服务，打一条 warning 并清空 |
 
 `dependence.pip` 只是清单字段，加载器**不会替你装**；`dependence.mpm` 才参与拓扑排序。
 
@@ -134,14 +145,14 @@ self.ctx.register_tool(tool)		# 通过 __getattr__ 兜底，点出来
 
 ### disposer：卸载时的清理
 
-`BasePlugin.__unload__` 除了 `await self.unload()`，还会执行 `self.ctx.disposers` 里的清理函数：
+`BasePlugin.__unload__` 除了 `await self.unload()`，还会执行 `self.context._disposers` 里的清理函数：
 
-- 先 `await self.unload()`，再**逆序**执行 `self.ctx.disposers` 里的每个 disposer；
+- 先 `await self.unload()`，再**逆序**执行 `self.context._disposers` 里的每个 disposer；
 - 同步 / 异步混用，按返回值 `isawaitable` 判断，不是看 `iscoroutinefunction`；
 - 每个执行完就从列表里移除；
 - 所有异常最后合并成 `ExceptionGroup("插件卸载期间发生错误", ...)` 抛出。
 
-插件可以在 `onload` 里往 `self.ctx.disposers` 塞清理函数，卸载时自动跑。
+插件可以在 `onload` 里用 `self.context.add_disposer(cleanup)` 注册清理函数，卸载时自动跑。
 
 ### 插件目录就是顶层包
 
@@ -157,26 +168,34 @@ self.ctx.register_tool(tool)		# 通过 __getattr__ 兜底，点出来
 
 ### PluginContext
 
-`PluginContext` 是 dataclass，字段 `root: Path`（插件根目录）/ `extra: Optional[Dict[str, Any]]`（宿主注入的共享服务，默认 `None`）/ `config: Dict[str, Any]` / `disposers: List[Disposer]`。
+`PluginContext` 是 `@dataclass(frozen=True)`，只有两个字段：
 
-`__getattr__` 兜底从 `extra` 取属性：真实字段优先，其次查 `extra` 字典，查不到抛 `AttributeError`；双下划线名字直接 `AttributeError`，不代理给 `extra`。
+- `_services: Dict[str, Any]` —— 服务注册表（所有插件共享同一份，由 `load_all` 建立）；
+- `_disposers: List[Disposer]` —— 清理函数列表（每个插件各一份）。
+
+`frozen=True` 只防「重新绑定字段」（`ctx._services = {}` 会抛 `FrozenInstanceError`），防不住 `.clear()` / `.append()` 这类原地修改——所以字段用 `_` 前缀标明「框架内部件」。
+
+构造用 `PluginContext.shared(services)`（共享一份服务注册表）或 `PluginContext()`（空）。
+
+方法：`provide` / `require` / `add_disposer`。
 
 ## 内容
 
 | 模块 | 导出 |
 | --- | --- |
 | `loader` | `PluginLoader` |
-| `core` | `prepare_plugin`, `load_plugin`, `unload_plugin` |
+| `core` | `collect_plugin`, `prepare_plugin`, `load_plugin`, `unload_plugin` |
 | `protocols` | `BasePlugin` |
 | `models` | `PluginMetadata`, `PluginDependence`, `PluginManifest` |
-| `runtimes` | `LoadingRecord`, `PluginContext` |
+| `runtimes` | `CollectedResult`, `PluginContext` |
+| `sentinels` | `NoService` |
 | `types` | `Disposer` |
-| `errors` | `DependenceError`, `DependenceCircularError`, `DependenceMissingError`, `EntryPointNotFound`, `PluginSameNameError` |
+| `errors` | `DependenceError`, `DependenceCircularError`, `DependenceMissingError`, `EntryPointNotFound`, `PluginSameNameError`, `ServiceSameNameError`, `NoServiceError` |
 | `utils` | `tpsort`, `remove_module` |
 
-包根 `miaoli_plugin` 导出 `PluginLoader`、`BasePlugin`、`PluginContext`，以及子包名 `core` / `errors` / `models` / `protocols` / `runtimes` / `types` / `utils`。
+包根 `miaoli_plugin` 导出 `PluginLoader`、`BasePlugin`、`PluginContext`，以及子包名 `core` / `errors` / `models` / `protocols` / `runtimes` / `sentinels` / `types` / `utils`。
 
-`core` 里是**单个插件**的三个原语，`loader` 是**编排层**：把这三个动作对一批插件跑一遍。
+`core` 里是**单个插件**的四个原语：`collect_plugin`（读 manifest 收集成 `CollectedResult`）、`prepare_plugin`（import 出类）、`load_plugin`（实例化 + onload）、`unload_plugin`（卸载）；`loader` 是**编排层**：把这些动作对一批插件跑一遍，并负责建表与重名检测。
 
 ## 结构
 
@@ -186,8 +205,11 @@ miaoli_plugin/
 ├── py.typed			PEP 561 类型标记（空文件）
 ├── types/
 │   └── disposer.py		Disposer 类型别名
+├── sentinels/
+│   └── no_service.py		NoService 哨兵
 ├── loader.py			PluginLoader
 ├── core/
+│   ├── collect_plugin.py	collect_plugin
 │   ├── prepare_plugin.py	prepare_plugin
 │   ├── load_plugin.py		load_plugin
 │   └── unload_plugin.py	unload_plugin
@@ -198,7 +220,7 @@ miaoli_plugin/
 │   ├── plugin_dependence.py	PluginDependence
 │   └── plugin_manifest.py	PluginManifest
 ├── runtimes/
-│   ├── loading_record.py	LoadingRecord
+│   ├── collected_result.py	CollectedResult
 │   └── plugin_context.py	PluginContext
 ├── errors/
 │   ├── dependence_error/
@@ -206,13 +228,15 @@ miaoli_plugin/
 │   │   ├── circular_error.py		DependenceCircularError
 │   │   └── missing_error.py		DependenceMissingError
 │   ├── entry_point_not_found.py	EntryPointNotFound
-│   └── plugin_same_name.py		PluginSameNameError
+│   ├── no_service.py			NoServiceError
+│   ├── plugin_same_name.py		PluginSameNameError
+│   └── service_same_name.py		ServiceSameNameError
 └── utils/
     ├── tpsort.py		tpsort
     └── remove_module.py	remove_module
 ```
 
-各子包目录（`core` / `protocols` / `models` / `runtimes` / `errors` / `errors/dependence_error` / `utils`）都含一个 `__init__.py` 做包导出，上图为简洁省略。
+各子包目录（`core` / `protocols` / `models` / `runtimes` / `sentinels` / `errors` / `errors/dependence_error` / `utils`）都含一个 `__init__.py` 做包导出，上图为简洁省略。
 
 ## 注意
 

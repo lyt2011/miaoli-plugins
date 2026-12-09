@@ -4,6 +4,7 @@ from .	import (
 	models,
 	protocols,
 	runtimes,
+	sentinels,
 	types,
 	utils,
 )
@@ -30,6 +31,7 @@ __all__ = (
 	"models",
 	"protocols",
 	"runtimes",
+	"sentinels",
 	"types",
 	"utils",
 	

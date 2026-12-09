@@ -3,6 +3,22 @@ from ..protocols	import BasePlugin
 from ..runtimes		import PluginContext
 
 
-async def load_plugin(cls: type[BasePlugin], ctx: PluginContext, manifest: PluginManifest) -> BasePlugin:
+async def load_plugin(
+	cls		: type[BasePlugin],
+	root	: str,
+	config	: dict,
+	context	: PluginContext,
+	manifest: PluginManifest,
+) -> BasePlugin:
+	
 	"""加载 BasePlugin 类"""
-	return await cls.__onload__(ctx=ctx, manifest=manifest)
+	
+	# 太长了需要单独分行
+	instance = await cls.__onload__(
+		root		= root,
+		config		= config,
+		context		= context,
+		manifest	= manifest,
+	)
+	
+	return instance

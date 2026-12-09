@@ -1,11 +1,11 @@
-from .loading_record	import LoadingRecord
+from .collected_result	import CollectedResult
 from .plugin_context	import PluginContext
 
 
 __all__ = (
 	
-	# loading_record
-	"LoadingRecord",
+	# collected_result
+	"CollectedResult",
 	
 	# plugin_context
 	"PluginContext",

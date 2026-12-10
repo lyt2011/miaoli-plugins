@@ -1,5 +1,7 @@
 class EntryPointNotFound(RuntimeError):
 	
+	"""插件入口点找不到或不是 BasePlugin 子类"""
+	
 	def __init__(self, path: str, name: str, entry: str) -> None:
 		
 		self.path	= path

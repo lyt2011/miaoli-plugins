@@ -8,7 +8,13 @@ from typing	import Dict, Iterable, List
 
 def tpsort(data: Dict[str, Iterable[str]]) -> List[str]:
 	
-	"""将 data 进行检查后拓扑排序 返回依赖在前的列表"""
+	"""
+	将 data 进行检查后拓扑排序 返回依赖在前的列表
+	依赖名不在 data 里抛 DependenceMissingError
+	存在环抛 DependenceCircularError (remaining 是 节点 -> 尚未满足的依赖集合 的映射)
+	只支持 list / set / tuple 这类可重复迭代的容器 生成器等一次性迭代器
+	会被缺失检查消费掉 后续排序拿到空依赖 静默给出错误顺序 (不会报错)
+	"""
 	
 	# 依赖缺失检查
 	missing = {}

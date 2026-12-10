@@ -24,16 +24,26 @@ class PluginManifest(BaseModel):
 	
 	@property
 	def module(self) -> str:
+		
+		"""entry 里的模块路径部分"""
+		
 		return ENTRY_POINT_PATTERN.fullmatch(self.entry)["module"]
 	
 	@property
 	def attr(self) -> str:
+		
+		"""entry 里的类名部分"""
+		
 		return ENTRY_POINT_PATTERN.fullmatch(self.entry)["attr"]
 		
 	@model_validator(mode="after")
 	def check_entry_format(self) -> Self:
 		
-		"""检查入口点格式"""
+		"""
+		校验 entry 必须是 模块路径:类名
+		匹配失败抛 ValueError 无法匹配 entry 入口点
+		匹配但缺类名抛 ValueError entry 必须带有 attr
+		"""
 		
 		matched = ENTRY_POINT_PATTERN.fullmatch(self.entry)
 		

@@ -1,8 +1,7 @@
-from .core		import collect_plugin, prepare_plugin, load_plugin, unload_plugin
-from .errors	import PluginSameNameError
+from .core		import collect_plugin, prepare_plugin, load_plugin, unload_plugin, tpsort_collections
 from .protocols	import BasePlugin
-from .runtimes	import CollectedResult, PluginContext
-from .utils		import remove_module, tpsort
+from .runtimes	import Collection, Failure, PluginContext
+from .utils		import remove_module
 
 from typing	import Any, Dict, List
 
@@ -17,44 +16,72 @@ class PluginLoader:
 	"""插件加载器"""
 	
 	_services	: Dict[str, Any]
-	_instances	: Dict[str, BasePlugin]
+	_instances	: List[BasePlugin]
 	
 	
 	def __init__(self) -> None:
 		
 		self._services	= {}
-		self._instances	= {}
+		self._instances	= []
 	
 	@property
 	def instances(self) -> Dict[str, BasePlugin]:
-		return dict(self._instances)
+		
+		"""按加载顺序派生的 name -> 实例 字典副本"""
+		
+		return {instance.manifest.metadata.name:
+			instance for instance in self._instances}
 	
-	async def load_all(self, descriptors: List[Dict[str, Any]]) -> None:
+	async def load_all(self, descriptors: Dict[str, dict]) -> List[Failure]:
 		
-		# 构建 name -> CollectedResult 映射表 同时做重名检测
-		collections: Dict[str, CollectedResult] = {}
+		"""
+		通过 path(str) -> config(dict) 映射表加载插件
+		收集期出错直接抛异常中断整次加载 (本次调用还没加载任何插件 此前已加载的实例不受影响)
+		对于依赖插件加载失败的插件会 fast-fail 跳过其加载并记录该插件的失败
+		返回一个装有多个 Failure 的列表 为空表示全部成功
+		第二次加载插件时为增量加载 对于 self.instances 已有的名字将会被静默跳过
+		但增量加载时依赖必须在本批 descriptors 里再次出现 否则按依赖缺失抛异常
+		所有 Failure 都会统一 remove_module 清理 sys.modules (按插件名)
+		只捕获 Exception 不捕获 BaseException (取消等会直接穿出并留下半截状态)
+		"""
 		
-		for descriptor in descriptors:
-			
-			# 收集单个插件 -> CollectedResult
-			result = collect_plugin(descriptor["path"], descriptor.get("config", {}))
-			
-			# 重名直接报错而不是静默覆盖
-			if result.name in collections:
-				raise PluginSameNameError(name=result.name)
-			
-			collections[result.name] = result
+		# 负责门禁守护
+		failed: List[str]	= []
+		
+		# 负责实际对象装载
+		failures	: List[Failure]		= []
+		collections	: List[Collection]	= []
+		
+		# 收集单个插件放进 collections
+		for path, config in descriptors.items():
+			collections.append(collect_plugin(path, config))
 		
 		# 拓扑序加载
-		for name in tpsort({name: result.dependence.mpm for name, result in collections.items()}):
+		for collection in tpsort_collections(collections):
 			
-			# 对于已加载的跳过加载
-			if name in self._instances:
+			# 短名引用
+			name		= collection.name
+			root		= collection.root
+			config		= collection.config
+			manifest	= collection.manifest
+			
+			# 对于已加载插件的跳过加载
+			if name in self.instances:
 				continue
 			
-			root		= collections[name].root
-			config		= collections[name].config
-			manifest	= collections[name].manifest
+			# 对于依赖炸了的插件直接fast-fail
+			if failed_dependences := [name for name in collection.dependence.mpm if name in failed]:
+			
+				# 过长 单独赋值
+				failure = Failure(name=name, root=root,
+					reason=f"插件下游依赖加载失败: {failed_dependences}")
+				
+				# 添加的是当前缺失依赖的插件的名字和 failure 对象
+				failed.append(name)
+				failures.append(failure)
+				
+				# 跳过该插件加载
+				continue
 			
 			# 单独构建上下文 services 引用自 load_all 顶部
 			context = PluginContext.shared(self._services)
@@ -64,37 +91,60 @@ class PluginLoader:
 				cls			= prepare_plugin(root, manifest)
 				instance	= await load_plugin(cls, root, config, context, manifest)
 			
-			# 失败只移除 sys.modules + 打日志 不做额外回退
+			# 失败只记录失败 不做额外回退
 			except Exception as exc:
-				remove_module(name)
-				LOGGER.exception(f"插件 {name}({root}) 加载失败")
+				
+				# 依旧太长了
+				failure = Failure(name=name,
+					root=root, exception=exc, reason="插件加载失败")
+				
+				failed.append(name)
+				failures.append(failure)
 			
 			else:
-				self._instances[name] = instance
+				self._instances.append(instance)
+			
+		# 统一清理加载失败的插件
+		for failure in failures:
+			remove_module(failure.name)
 		
-		return None
+		return failures
 	
-	async def unload_all(self) -> None:
+	async def unload_all(self) -> List[Failure]:
 		
 		"""
 		卸载所有 self._instances 内插件
-		报错会跳过该插件的卸载 (无条件删 sys.modules)
+		单个插件卸载报错只记录 Failure 并继续卸下一个 (无条件删 sys.modules)
+		返回一个装有多个 Failure 的列表 为空表示全部成功 (服务残留只告警 不计入)
+		结束后无条件清空 self._services 与 self._instances
+		只捕获 Exception 不捕获 BaseException (取消等会中断卸载并留下未清理状态)
 		"""
 		
-		# 快照后逆序 卸载期间会 pop 不能边遍历边改
-		for name, instance in reversed(list(self._instances.items())):
+		# 失败记录 不需要 fast-fail 所以只保留容器即可
+		failures: List[Failure] = []
+		
+		# 快照后逆序 卸载期间实例仍留在 _instances 里 统一在结尾清空
+		for name, instance in reversed(list(self.instances.items())):
 			
-			# 安全的卸载插件 失败只打日志
-			try: await unload_plugin(instance)
-			except Exception: LOGGER.exception(f"插件 {name}({instance.root}) 卸载失败")
+			# 安全的卸载插件
+			try:
+				await unload_plugin(instance)
 			
-			# 无条件删除 self._instances 表并 remove_module
-			self._instances.pop(name, None) # 这里有默认值是因为上面有 await 切出点
-			remove_module(instance.manifest.metadata.name)
+			# 失败只记录
+			except Exception as exc:
+				failures.append(Failure(
+					name=name, root=instance.root, exception=exc, reason="插件卸载失败"))
+			
+			# 无条件清理 sys.modules
+			remove_module(name)
 		
 		# 还有服务的话打一个日志
 		if self._services:
 			LOGGER.warning(f"服务注册表残留: {set(self._services)}")
 		
-		# 无条件清空注册表
+		# 无条件清空注册表与 self._instances
 		self._services.clear()
+		self._instances.clear()
+	
+		# 返回错误记录
+		return failures

@@ -11,7 +11,14 @@ import sys
 
 def prepare_plugin(path: str, manifest: PluginManifest) -> type[BasePlugin]:
 	
-	"""准备单个插件包 返回 type[BasePlugin]"""
+	"""
+	准备单个插件包 返回 type[BasePlugin]
+	副作用从这里开始 会把插件目录当顶层包注册进 sys.modules 并执行其代码
+	要求插件目录里有 __init__.py 缺了会抛 FileNotFoundError
+	执行失败时 sys.modules 里的条目仍留着 由调用方清理
+	入口属性不存在或不是 BasePlugin 子类时抛 EntryPointNotFound
+	相对模块名会自动补成 插件名.xxx
+	"""
 	
 	# 短名引用
 	entry_attr		= manifest.attr

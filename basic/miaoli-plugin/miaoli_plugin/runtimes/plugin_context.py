@@ -11,7 +11,8 @@ class PluginContext:
 	
 	"""
 	插件运行时的上下文
-	_services / _disposers 归框架管理 插件可改但不保证逻辑正常
+	_services / _disposers 归框架管理 只能原地修改 (下标 / append)
+	重新绑定字段或往实例挂新属性会抛 FrozenInstanceError
 	"""
 	
 	_services	: Dict[str, Any]	= field(default_factory=dict)
@@ -45,8 +46,9 @@ class PluginContext:
 	def provide(self, name: str, value: Any) -> None:
 		
 		"""
-		提供一个服务 重名会报错
-		disposer 自动放进 self._disposers
+		提供一个服务 重名抛 ServiceSameNameError
+		自动挂一个 disposer 到 self._disposers 且不可撤销
+		返回 None
 		"""
 		
 		# 判重名 直接报错而不是静默覆盖
@@ -68,7 +70,8 @@ class PluginContext:
 		
 		"""
 		获取一个服务
-		check 决定服务不存在是报错还是返回 NoService
+		check=True 时缺服务返回 NoService 哨兵
+		check=False 时缺服务抛 NoServiceError
 		"""
 		
 		# 用 NoService 哨兵解决值为 None 误报错的问题

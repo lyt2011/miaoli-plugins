@@ -11,7 +11,7 @@ async def load_plugin(
 	manifest: PluginManifest,
 ) -> BasePlugin:
 	
-	"""加载 BasePlugin 类"""
+	"""实例化 BasePlugin 并调用 onload 返回实例"""
 	
 	# 太长了需要单独分行
 	instance = await cls.__onload__(

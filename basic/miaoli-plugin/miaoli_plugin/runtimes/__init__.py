@@ -1,11 +1,15 @@
-from .collected_result	import CollectedResult
+from .collection		import Collection
+from .failure		import Failure
 from .plugin_context	import PluginContext
 
 
 __all__ = (
 	
-	# collected_result
-	"CollectedResult",
+	# collection
+	"Collection",
+	
+	# failure
+	"Failure",
 	
 	# plugin_context
 	"PluginContext",

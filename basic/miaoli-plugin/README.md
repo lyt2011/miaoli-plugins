@@ -13,6 +13,8 @@ pip install miaoli-plugin
 
 从源码安装：在本包目录（含 `pyproject.toml`）下执行 `pip install .`。
 
+> 本 README 描述的是仓库里的 **0.6.0**。PyPI 上如果还没发 0.6.0，`pip install miaoli-plugin` 装到的 0.5.0 还是旧的 `load_all(List[dict])` API，跟本文示例不兼容——先按上面从源码装。
+
 需要 Python >= 3.12，依赖 `pydantic >= 2.0`。
 
 ## 用法
@@ -36,13 +38,16 @@ pip = []
 mpm = []
 ```
 
-`name` / `version` 必填；`author` / `description` 可省略（默认 `None`）。`[dependence]` 段**必须写**，但里面的 `pip` / `mpm` 可省略（默认空集合）。
+`name` / `version` 必填；`author` / `description` 可省略（默认 `None`）。`[metadata]` / `[dependence]` 两个表都**必须写**，缺了 `ValidationError`；`[dependence]` 里的 `pip` / `mpm` 可省略（默认空集合）。`mpm` 里写的是**插件名**（`metadata.name`），不是目录路径。清单里多写的字段会被 pydantic 静默忽略，字段名拼错不一定报错。
 
-`entry` 是顶层的一个字符串字段，格式 `模块路径:类名`，类名必填。模块路径可以这样写：
+`entry` 是顶层的一个字符串字段（**必填**，缺了 `ValidationError`），格式 `模块路径:类名`，类名必填。模块路径可以这样写：
 
 - `main`：会补成 `插件名.main`；
-- `pkg.main`：带点的相对路径，同样补成 `插件名.pkg.main`；
+- `pkg.main`：带点的相对路径，同样补成 `插件名.pkg.main`（若第一段恰好就是插件名，则按下面的完整写法处理，不会再补）；
+- `插件名.main`：已经带插件名前缀的完整写法，原样使用、不会重复加前缀；
 - 插件名本身：入口就在 `__init__.py` 里。
+
+`PluginManifest` 另外提供 `module` / `attr` 两个 property，分别取 `entry` 里的模块路径和类名。
 
 再写入口。`entry = "main:MyPlugin"` 表示入口在 `main.py` 里，类名 `MyPlugin`：
 
@@ -61,6 +66,15 @@ class MyPlugin(BasePlugin):
 ```
 
 插件目录里还得有一个 `__init__.py`（空文件也行）：加载时先把它当包执行，再按 `entry` 去 import 入口模块。
+
+子类有几个硬性约束：
+
+- `onload` / `unload` 都是 `@abstractmethod`，必须都实现，少一个实例化时直接 `TypeError`；
+- 两个方法都必须是 `async def`，写同步的会在 `await` 处 `TypeError`，表现为加载 / 卸载 `Failure`；
+- `__init__` 必须能无参调用（框架用 `cls()` 实例化），要参数就 `TypeError`；
+- 四个实例属性在 `__init__` **之后**才注入，`__init__` 里读 `self.root` 之类会 `AttributeError`。
+
+`metadata.name` 会被直接当成 `sys.modules` 里的**顶层包名**用，加载器不做任何格式校验：名字里带点、带空格、带 `/` 之类都能"加载成功"，但会污染 `sys.modules` 命名空间（带点的名字还会踩 `remove_module` 的前缀删除，见「注意」）；空名字或 `.` 开头会在加载期抛 `TypeError`，表现为一条 `Failure`。**建议只用合法 Python 标识符**（`[A-Za-z_][A-Za-z0-9_]*`），别带点。
 
 `onload()` / `unload()` 里可以放心用这几个实例属性，框架在调用前已经挂好了：
 
@@ -81,9 +95,9 @@ from miaoli_plugin	import PluginLoader
 
 loader = PluginLoader()
 
-asyncio.run(loader.load_all([
-	{"path": "plugins/my_plugin", "config": {}},
-]))
+failures = asyncio.run(loader.load_all({
+	"plugins/my_plugin": {},
+}))
 
 for name, instance in loader.instances.items():
 	print(name, type(instance).__name__)
@@ -91,15 +105,20 @@ for name, instance in loader.instances.items():
 asyncio.run(loader.unload_all())
 ```
 
-`load_all()` 收的是一批 descriptor，每个是**原始 dict，只认两个字段**：`path` 和 `config`。
-`path` 是插件目录，`config` 原样塞进 `PluginContext` 所属实例的 `self.config`。
-其它字段（包括 `enabled`）加载器**不读、不认**，传了也当没看见，不会据此跳过插件——要不要加载由调用方自己筛。
+`load_all()` 收的是 **`path -> config` 的映射表**：键是插件目录，值是该插件的配置，原样塞进实例的 `self.config`。
+表里每个键都会被当成插件目录；没有 `enabled` 之类的旁路字段——要跳过插件，调用方自己从表里删掉。
 
-`loader.instances` 是 `name -> BasePlugin 实例` 的**字典副本**，顺序即加载顺序。
+`load_all()` 返回 `List[Failure]`：**空列表 = 全部成功**；加载失败的插件各占一条 `Failure`，不抛异常。只有收集期错误（读不到 `manifest.toml`、清单校验失败、重名、依赖缺失 / 成环）才会直接抛异常，且此时**本次调用**还没加载任何插件（此前已加载的实例不受影响）。只捕获 `Exception`；`CancelledError` 等 `BaseException` 会直接穿出，留下已加载实例和 `sys.modules` 条目。
+
+`loader.instances` 是 `name -> BasePlugin 实例` 的**字典副本**（内部 `_instances` 是 `List`，按加载顺序存），字典顺序即加载顺序。
+
+第二次调 `load_all()` 是增量加载：`instances` 里已有的名字会被静默跳过。但**依赖仍必须在本批 `descriptors` 里再出现一次**——拓扑排序只看本批的收集结果，上一批已加载的插件不会自动补进依赖图，漏传就按依赖缺失抛 `DependenceMissingError`。
+
+增量加载还有三个坑：收集发生在跳过之前，本批所有条目都会先读 `manifest.toml` 并校验，已加载插件的目录被删或清单被改坏，第二次 `load_all` 照样会在收集期抛异常；已加载插件的 `config` 不会更新（实例保留第一次的）；改 `metadata.name` 再调 `load_all` 会把同一目录再实例化一遍，旧实例和旧模块都留着。
 
 ## 插件间共享服务（`PluginContext`）
 
-插件之间通过 `PluginContext` 协作：一个插件「提供」服务，别的插件「取用」。所有插件共享**同一份**服务注册表。
+插件之间通过 `PluginContext` 协作：一个插件「提供」服务，别的插件「取用」。同一个 `PluginLoader` 加载的所有插件共享**同一份**服务注册表。
 
 ```python
 # 插件 A：提供一个服务
@@ -118,26 +137,27 @@ class PluginB(BasePlugin):
 
 | 事项 | 行为 |
 | --- | --- |
-| `provide(name, value)` | 注册服务；**重名直接抛 `ServiceSameNameError`**（不静默覆盖）；自动挂一个 disposer，卸载时把该服务从注册表移除 |
-| `require(name, check)` | 取服务；`check=False` 时缺服务抛 `NoServiceError`；`check=True` 时缺服务返回哨兵 `NoService`（自己判断，不报错） |
-| 共享范围 | `load_all` 建一份注册表，所有插件共享；A 提供的服务，B 在 A 之后加载就能取到 |
+| `provide(name, value)` | 注册服务（返回 `None`）；**重名直接抛 `ServiceSameNameError`**（不静默覆盖）；自动挂一个 disposer，卸载时把该服务从注册表移除 |
+| `require(name, check)` | 取服务；`check` **必填无默认值**。`check=False` 时缺服务抛 `NoServiceError`；`check=True` 时缺服务返回哨兵 `NoService`（裸 `object()`，必须用 `is NoService` 判断，拿它做 `if not value` 永远为假）。`provide(name, None)` 存进去的 `None` 会原样返回，不会误判成缺服务 |
+| 共享范围 | 注册表由 `PluginLoader.__init__` 建一份 `self._services`，该 loader 的所有插件共享（跨多次 `load_all` 也是同一份，直到 `unload_all()` 才清空）；A 提供的服务，B 在 A 之后加载就能取到 |
 | 加载顺序 | 靠 `dependence.mpm` 拓扑排序保证；没声明依赖就取用别人的服务，可能因顺序不对而取不到 |
 | `add_disposer(disposer)` | 追加清理函数，返回一个「撤销器」；调用撤销器可提前把该 disposer 移出列表。`provide` 自动挂的 disposer 不暴露撤销器 |
 
-`PluginContext` 的两个字段 `_services` / `_disposers` 以 `_` 开头，表示**归框架管理**——你可以改，但改坏逻辑框架不负责。
+`PluginContext` 的两个字段 `_services` / `_disposers` 以 `_` 开头，表示**归框架管理**——只能原地修改（下标 / `.clear()` / `.append()`），重新赋值字段或往实例挂新属性会抛 `FrozenInstanceError`；改坏逻辑框架不负责。
 
 ## 加载语义
 
 | 行为 | 说明 |
 | --- | --- |
-| 收集阶段 | `load_all` 对每个 descriptor 调 `collect_plugin(root, config)` 读 `manifest.toml`，返回单个 `CollectedResult`（无副作用、还没 import 任何插件代码） |
-| 建表 + 查重 | `load_all` 边收集边把结果塞进 `name -> CollectedResult` 映射表，**重名抛 `PluginSameNameError`** |
-| 顺序 | 按 `dependence.mpm` 拓扑排序，**依赖在前** |
-| 第一阶段出错 | 读 manifest / 校验阶段出错，**直接抛异常中断整次 `load_all`**：`FileNotFoundError`（目录没有 `manifest.toml`）、`pydantic.ValidationError`（`entry` 格式非法等）、`PluginSameNameError`（重名）。此时还没加载任何插件，没有回滚问题 |
-| 第二阶段出错 | 单个插件 `prepare` 或 `onload` 出错：**打日志 + 无条件 `remove_module(name)` 清 `sys.modules` + 跳过该插件**，不中断其他插件，不回滚已加载的 |
-| 依赖缺失 / 成环 | `tpsort` 抛 `DependenceMissingError` / `DependenceCircularError`，在拓扑排序那一步（第二阶段之前），中断整次 `load_all` |
-| 卸载 | `unload_all()` 按**加载顺序的逆序**；单个插件卸载报错只记日志、继续卸下一个；无论如何都会从 `_instances` 移除并 `remove_module` |
-| 服务注册表残留 | `unload_all()` 结束后若注册表还有服务，打一条 warning 并清空 |
+| 收集阶段 | `load_all` 对每个 `path -> config` 条目调 `collect_plugin(root, config)` 读 `manifest.toml`，返回单个 `Collection`（无副作用、还没 import 任何插件代码） |
+| 查重 | 由 `tpsort_collections` 在排序前做，**重名抛 `PluginSameNameError`**；`load_all` 自己不查重 |
+| 顺序 | `tpsort_collections` 按 `dependence.mpm` 拓扑排序，**依赖在前** |
+| 第一阶段出错 | 读 manifest / 校验 / 查重 / 拓扑排序阶段出错，**直接抛异常中断整次 `load_all`**：`FileNotFoundError`（目录没有 `manifest.toml`）、`tomllib.TOMLDecodeError`（TOML 语法错 / 带 BOM）、`UnicodeDecodeError`（不是 UTF-8）、`pydantic.ValidationError`（`entry` 格式非法等）、`PluginSameNameError`（重名）、`DependenceMissingError` / `DependenceCircularError`（依赖缺失 / 成环）。此时**本次调用**还没加载任何插件，没有回滚问题；此前已加载的实例不受影响 |
+| 第二阶段出错 | 单个插件 `prepare` 或 `onload` 出错：**记一条 `Failure` + 全部加载结束后统一 `remove_module(name)` 清 `sys.modules` + 跳过该插件**，不中断其他插件，不回滚已加载的。只捕获 `Exception`，`CancelledError` 等 `BaseException` 会中断整次加载 |
+| 依赖失败 fast-fail | 某插件加载失败后，依赖它的插件（`dependence.mpm` 命中失败名单）不再尝试加载，直接记一条 `Failure`（`reason` 里带上失败的依赖名）；沿依赖链逐级传递 |
+| 增量加载 | 第二次 `load_all` 时 `instances` 里已有的名字静默跳过，不重复实例化；但依赖必须在本批 `descriptors` 里再次出现，否则按依赖缺失抛 `DependenceMissingError` |
+| 卸载 | `unload_all()` 按**加载顺序的逆序**；单个插件卸载报错只记一条 `Failure`、继续卸下一个；无论如何都会 `remove_module`，最后清空 `_instances` 与 `_services`。只捕获 `Exception`，`CancelledError` 等 `BaseException` 会中断整次卸载并留下未清理状态 |
+| 服务注册表残留 | `unload_all()` 结束后若注册表还有服务，打一条 warning 并清空；**残留只告警，不计入 `Failure`**，返回的列表仍可能是空的 |
 
 `dependence.pip` 只是清单字段，加载器**不会替你装**；`dependence.mpm` 才参与拓扑排序。
 
@@ -149,8 +169,8 @@ class PluginB(BasePlugin):
 
 - 先 `await self.unload()`，再**逆序**执行 `self.context._disposers` 里的每个 disposer；
 - 同步 / 异步混用，按返回值 `isawaitable` 判断，不是看 `iscoroutinefunction`；
-- 每个执行完就从列表里移除；
-- 所有异常最后合并成 `ExceptionGroup("插件卸载期间发生错误", ...)` 抛出。
+- 每个 disposer 跑完（抛 `Exception` 也算）都从列表里移除；`unload()` 本身抛 `Exception` 也照样继续跑 disposer；
+- 捕获到的 `Exception` 最后合并成 `ExceptionGroup("插件卸载期间发生错误", ...)` 抛出；`CancelledError` 等 `BaseException` 不捕获，会直接中断后续清理。
 
 插件可以在 `onload` 里用 `self.context.add_disposer(cleanup)` 注册清理函数，卸载时自动跑。
 
@@ -163,15 +183,18 @@ class PluginB(BasePlugin):
 `ENTRY_POINT_PATTERN` 是本地实现（不是 `importlib.metadata.EntryPoint`）：
 
 - `module` 部分 `\w+(?:\.\w+)*`，`attr` 部分 `\w+`；
+- `:` 两侧和行尾都允许空白（`"main : P"`、`"main:P "` 都能过校验）；
 - 不接受 extras（`[x]`）、不接受点结尾 / 连续点、不接受带点的方法名；
-- `entry` 缺 attr 会报 `ValidationError("entry 必须带有 attr")`。
+- `entry` 匹配不上会报 `ValidationError`（消息 `无法匹配 entry 入口点`），匹配上但缺 attr 会报 `ValidationError`（消息 `entry 必须带有 attr`）。
 
 ### PluginContext
 
 `PluginContext` 是 `@dataclass(frozen=True)`，只有两个字段：
 
-- `_services: Dict[str, Any]` —— 服务注册表（所有插件共享同一份，由 `load_all` 建立）；
+- `_services: Dict[str, Any]` —— 服务注册表（`PluginLoader.__init__` 建一份，该 loader 的所有插件共享同一份，`unload_all()` 时清空）；
 - `_disposers: List[Disposer]` —— 清理函数列表（每个插件各一份）。
+
+`Disposer` 的类型是 `Callable[[], Awaitable[None] | None]`：同步函数返回 `None`，异步函数返回可 await 的协程，两种都支持。
 
 `frozen=True` 只防「重新绑定字段」（`ctx._services = {}` 会抛 `FrozenInstanceError`），防不住 `.clear()` / `.append()` 这类原地修改——所以字段用 `_` 前缀标明「框架内部件」。
 
@@ -184,18 +207,31 @@ class PluginB(BasePlugin):
 | 模块 | 导出 |
 | --- | --- |
 | `loader` | `PluginLoader` |
-| `core` | `collect_plugin`, `prepare_plugin`, `load_plugin`, `unload_plugin` |
+| `core` | `collect_plugin`, `prepare_plugin`, `load_plugin`, `unload_plugin`, `tpsort_collections` |
 | `protocols` | `BasePlugin` |
 | `models` | `PluginMetadata`, `PluginDependence`, `PluginManifest` |
-| `runtimes` | `CollectedResult`, `PluginContext` |
+| `runtimes` | `Collection`, `Failure`, `PluginContext` |
 | `sentinels` | `NoService` |
 | `types` | `Disposer` |
 | `errors` | `DependenceError`, `DependenceCircularError`, `DependenceMissingError`, `EntryPointNotFound`, `PluginSameNameError`, `ServiceSameNameError`, `NoServiceError` |
 | `utils` | `tpsort`, `remove_module` |
 
+错误类的字段：`PluginSameNameError.name`、`ServiceSameNameError.name`、`NoServiceError.name`、`EntryPointNotFound.path` / `.name` / `.entry`；`DependenceMissingError.missing` 是 `{节点: {缺失依赖}}`，`DependenceCircularError.remaining` 是 `{节点: {尚未满足的依赖}}`（含卡在环下游的节点，不止环内）。`DependenceError` 是 `DependenceMissingError` / `DependenceCircularError` 的基类。
+
+`utils.tpsort(data: Dict[str, Iterable[str]]) -> List[str]` 是底层拓扑排序：输入 `名字 -> 依赖名集合`，返回依赖在前的名字列表（同层无依赖的节点按输入顺序输出；不修改入参，内部先深拷贝成集合）。**只支持 list / set / tuple 这类可重复迭代的容器**——传生成器等一次性迭代器会被缺失检查消费掉，后面拿到空依赖，静默排出错误顺序（不报错）。依赖名不在 `data` 里抛 `DependenceMissingError(missing={名字: {缺失依赖}})`，成环抛 `DependenceCircularError(remaining={名字: {尚未满足的依赖}})`。`tpsort_collections` 就是「按 `Collection` 查重 + 拼出 name→dependence.mpm 再调它」。
+
 包根 `miaoli_plugin` 导出 `PluginLoader`、`BasePlugin`、`PluginContext`，以及子包名 `core` / `errors` / `models` / `protocols` / `runtimes` / `sentinels` / `types` / `utils`。
 
-`core` 里是**单个插件**的四个原语：`collect_plugin`（读 manifest 收集成 `CollectedResult`）、`prepare_plugin`（import 出类）、`load_plugin`（实例化 + onload）、`unload_plugin`（卸载）；`loader` 是**编排层**：把这些动作对一批插件跑一遍，并负责建表与重名检测。
+`core` 里是**单个插件**的原语加拓扑工具：`collect_plugin`（读 manifest 收集成 `Collection`）、`prepare_plugin`（import 出类）、`load_plugin`（实例化 + onload）、`unload_plugin`（卸载）、`tpsort_collections`（对一批 `Collection` 查重 + 拓扑排序，返回的是**原来那批 `Collection` 对象**，不复制、不改入参）；`loader` 是**编排层**：把这些动作对一批插件跑一遍。
+
+注意这些原语**不负责 `sys.modules` 清理**：`prepare_plugin` 在 `exec_module` 之前就把包注册进去，失败时条目留着；`load_plugin` 的 `onload` 抛异常时同样留着；`unload_plugin` 完全不碰 `sys.modules`。直接调用它们要自己 `remove_module(name)`——`load_all` 只清**失败插件**的条目，`unload_all` 清**所有已加载插件**的条目。
+
+### `Collection` / `Failure`
+
+两个都是 `NamedTuple`，从 `miaoli_plugin.runtimes` 导出：
+
+- `Collection(root: str, config: Dict[str, Any], manifest: PluginManifest)` —— 收集期的产物，带 `name` / `dependence` 两个 property（分别取 `manifest.metadata.name` / `manifest.dependence`）。
+- `Failure(name: str, root: str, reason: str, exception: Optional[Exception] = None)` —— 加载 / 卸载失败的记录，`load_all` / `unload_all` 都返回它的列表。`reason` 的取值：加载失败 `"插件加载失败"`、fast-fail `"插件下游依赖加载失败: ['依赖名']"`（就是 Python 列表的 repr，多个依赖会全部列出）、卸载失败 `"插件卸载失败"`。`exception` 的含义分两种：**加载失败**是 `prepare_plugin` / `load_plugin` 抛出的原始异常（可能是框架抛的，如缺 `__init__.py` 的 `FileNotFoundError`、入口模块不存在的 `ModuleNotFoundError`、入口类不对的 `EntryPointNotFound`）；**卸载失败**是 `ExceptionGroup("插件卸载期间发生错误", [...])`（由 `__unload__` 合并，里面可能混着 `unload()` 和各个 disposer 的异常；插件把 `context` 改坏导致 `__unload__` 自己崩掉这类极端情况除外）。fast-fail 的条目 `exception` 为 `None`。
 
 ## 结构
 
@@ -212,7 +248,8 @@ miaoli_plugin/
 │   ├── collect_plugin.py	collect_plugin
 │   ├── prepare_plugin.py	prepare_plugin
 │   ├── load_plugin.py		load_plugin
-│   └── unload_plugin.py	unload_plugin
+│   ├── unload_plugin.py	unload_plugin
+│   └── tpsort_collections.py	tpsort_collections
 ├── protocols/
 │   └── base_plugin.py		BasePlugin
 ├── models/
@@ -220,7 +257,8 @@ miaoli_plugin/
 │   ├── plugin_dependence.py	PluginDependence
 │   └── plugin_manifest.py	PluginManifest
 ├── runtimes/
-│   ├── collected_result.py	CollectedResult
+│   ├── collection.py	Collection
+│   ├── failure.py		Failure
 │   └── plugin_context.py	PluginContext
 ├── errors/
 │   ├── dependence_error/
@@ -236,10 +274,11 @@ miaoli_plugin/
     └── remove_module.py	remove_module
 ```
 
-各子包目录（`core` / `protocols` / `models` / `runtimes` / `sentinels` / `errors` / `errors/dependence_error` / `utils`）都含一个 `__init__.py` 做包导出，上图为简洁省略。
+各子包目录（`core` / `protocols` / `models` / `runtimes` / `sentinels` / `types` / `errors` / `errors/dependence_error` / `utils`）都含一个 `__init__.py` 做包导出，上图为简洁省略。
 
 ## 注意
 
 - `manifest.toml` 必须是 UTF-8、**不能带 BOM**。`tomllib` 遇到 BOM 会直接 `TOMLDecodeError`。
-- 插件名会被直接当成 `sys.modules` 里的**顶层包名**用，别跟标准库重名（否则会遮住真的标准库）。
-- `remove_module(name)` 会清掉 `name` 以及所有 `name.` 开头的子模块条目。
+- 插件名会被直接当成 `sys.modules` 里的**顶层包名**用，别跟标准库重名：加载会遮住真的标准库（`sys.modules["json"]` 变成插件包）；之后 `unload_all()` 的 `remove_module(插件名)` 会把这条记录删掉，真正的标准库模块不会自动回来（要再 `import` 一次才恢复；但如果插件目录的**父目录**在 `sys.path` 上，重新 import 又会拿到插件包）。如果该插件加载失败，`prepare_plugin` 可能已经把插件包写进同名键，`load_all` 的清理照样 `remove_module(插件名)`；如果该插件被 fast-fail（根本没走到 `prepare_plugin`），`remove_module(插件名)` 仍会把同名的真标准库条目删掉。
+- `remove_module(name)` 会清掉 `name` 以及所有 `name.` 开头的子模块条目。所以别用带点的插件名：同时有 `a` 和 `a.b` 两个插件时，`unload_all` 按加载顺序逆序卸，**先加载 `a.b`、后加载 `a`** 就会先卸 `a`、把 `a.b` 的模块一起删掉，`a.b` 的 `unload` 再 import 自己的子模块就会失败（记一条 `Failure`，异常是 `ExceptionGroup`）。同样的前缀删除也发生在 `load_all` 的失败清理里：`a` 加载失败时，即使 `a.b` 已经成功加载，`a.b` 的模块也会被一并删掉，但实例还留在 `instances` 里。
+- **已知缺陷**：插件在 `onload` 里 `provide` 了服务之后才报错时，`load_all` 只清 `sys.modules`，不会跑该插件的 disposer，服务会残留在共享注册表里。`unload_all` 结尾的 warning 能发现残留，但不会自动修复。

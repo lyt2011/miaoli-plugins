@@ -27,5 +27,6 @@ env/
 .DS_Store
 Thumbs.db
 
-# 草稿
+# 草稿与错误
 __writing__*
+__error__*

@@ -8,15 +8,22 @@ from typing		import Self
 
 class BasePlugin(ABC):
 	
+	"""所有插件的基类 子类实现 onload / unload 生命周期"""
+	
 	root	: str
 	config	: dict
 	context	: PluginContext
 	manifest: PluginManifest
 
 	@abstractmethod
-	async def onload(self) -> None: ...
+	async def onload(self) -> None:
+		"""插件加载时调用 可 await"""
+		...
+	
 	@abstractmethod
-	async def unload(self) -> None: ...
+	async def unload(self) -> None:
+		"""插件卸载时调用 可 await"""
+		...
 	
 	@classmethod
 	async def __onload__(
@@ -49,7 +56,13 @@ class BasePlugin(ABC):
 	
 	async def __unload__(self) -> None:
 		
-		"""框架内调用的卸载转发"""
+		"""
+		框架内调用的卸载逻辑
+		先跑 unload 再逆序跑 context._disposers
+		每个 disposer 跑完 (抛 Exception 也算) 都会从列表移除
+		catch Exception 不 catch BaseException (取消等照样中断)
+		捕获到的所有异常合并成 ExceptionGroup 抛出
+		"""
 		
 		exceptions = []
 		

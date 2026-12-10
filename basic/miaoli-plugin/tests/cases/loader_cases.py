@@ -63,8 +63,8 @@ def write_plugin(
 	return plugin_root
 
 
-def make_descriptor(plugin_root: Path, config: Dict[str, Any] | None = None) -> Dict[str, Any]:
+def make_plugins(*plugin_roots: Path, config: Dict[str, Any] | None = None) -> Dict[str, Dict[str, Any]]:
 	
-	"""造一个 load_all 用的 descriptor"""
+	"""把若干个插件目录拼成 load_all 用的 path -> config 映射表"""
 	
-	return {"path": str(plugin_root), "config": {} if config is None else config}
+	return {str(root): ({} if config is None else config) for root in plugin_roots}

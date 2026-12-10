@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "miaoli-plugin"
-version = "0.5.0"
+version = "0.6.0"
 description = "喵璃的插件加载器：按 manifest.toml 发现、拓扑排序并加载目录式插件"
 readme = "README.md"
 requires-python = ">=3.12"

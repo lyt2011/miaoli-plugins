@@ -26,9 +26,6 @@ class PluginLoader:
 	
 	@property
 	def instances(self) -> Dict[str, BasePlugin]:
-		
-		"""按加载顺序派生的 name -> 实例 字典副本"""
-		
 		return {instance.manifest.metadata.name:
 			instance for instance in self._instances}
 	
@@ -86,7 +83,7 @@ class PluginLoader:
 			# 单独构建上下文 services 引用自 load_all 顶部
 			context = PluginContext.shared(self._services)
 			
-			# 安全的插件准备、加载与回退
+			# 安全的插件准备与加载
 			try:
 				cls			= prepare_plugin(root, manifest)
 				instance	= await load_plugin(cls, root, config, context, manifest)

@@ -13,7 +13,7 @@ pip install miaoli-plugin
 
 从源码安装：在本包目录（含 `pyproject.toml`）下执行 `pip install .`。
 
-> 本 README 描述的是仓库里的 **0.6.0**。PyPI 上如果还没发 0.6.0，`pip install miaoli-plugin` 装到的 0.5.0 还是旧的 `load_all(List[dict])` API，跟本文示例不兼容——先按上面从源码装。
+> 本 README 描述的是 **0.6.1**，已发布到 PyPI，`pip install miaoli-plugin` 装到的就是这一版。注意 0.5.0 及更早是旧的 `load_all(List[dict])` API，跟本文示例不兼容。
 
 需要 Python >= 3.12，依赖 `pydantic >= 2.0`。
 

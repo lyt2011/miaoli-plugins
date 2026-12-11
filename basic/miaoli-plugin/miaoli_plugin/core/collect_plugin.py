@@ -12,8 +12,10 @@ def collect_plugin(root: str, config: Dict[str, Any]) -> Collection:
 	"""
 	收集并校验单个插件 读取 manifest.toml 返回 Collection
 	纯准备阶段 无副作用 只读 manifest.toml 不做重名检测
+	
 	目录没有 manifest.toml 抛 FileNotFoundError
-	非 UTF-8 抛 UnicodeDecodeError TOML 解析失败抛 tomllib.TOMLDecodeError 清单校验失败抛 pydantic.ValidationError
+	非 UTF-8 抛 UnicodeDecodeError TOML 解析失败抛 tomllib.TOMLDecodeError
+	清单校验失败抛 pydantic.ValidationError
 	"""
 	
 	plugin_root		= Path(root)

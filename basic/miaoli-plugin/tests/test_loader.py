@@ -54,7 +54,7 @@ def test_instances_snapshot(tmp_path: Path) -> None:
 	"""测试 instances 属性返回字典副本 且是快照"""
 	
 	root	= write_plugin(tmp_path, "plain")
-	loader	= PluginLoader()
+	loader	= PluginLoader(host_services={})
 	
 	assert loader.instances == {}
 	
@@ -69,7 +69,7 @@ def test_instances_is_list(tmp_path: Path) -> None:
 	"""测试内部 _instances 是列表 而 instances 是由它派生的字典"""
 	
 	root	= write_plugin(tmp_path, "plain")
-	loader	= PluginLoader()
+	loader	= PluginLoader(host_services={})
 	
 	run(loader.load_all(make_plugins(root)))
 	
@@ -82,7 +82,7 @@ def test_load_success_registers_modules(tmp_path: Path) -> None:
 	"""测试加载成功后 包与入口子模块都注册进 sys.modules"""
 	
 	root	= write_plugin(tmp_path, "plain")
-	loader	= PluginLoader()
+	loader	= PluginLoader(host_services={})
 	
 	run(loader.load_all(make_plugins(root)))
 	
@@ -93,7 +93,7 @@ def test_load_success_passes_context(tmp_path: Path) -> None:
 	"""测试加载成功后实例的 root 与 config 正确注入"""
 	
 	root	= write_plugin(tmp_path, "plain")
-	loader	= PluginLoader()
+	loader	= PluginLoader(host_services={})
 	
 	run(loader.load_all(make_plugins(root, config={"k": 1})))
 	
@@ -107,7 +107,7 @@ def test_unload_removes_modules(tmp_path: Path) -> None:
 	"""测试卸载成功后 sys.modules 里的包与子模块都被移除"""
 	
 	root	= write_plugin(tmp_path, "plain")
-	loader	= PluginLoader()
+	loader	= PluginLoader(host_services={})
 	
 	run(loader.load_all(make_plugins(root)))
 	run(loader.unload_all())
@@ -120,7 +120,7 @@ def test_load_failure_does_not_raise(tmp_path: Path) -> None:
 	"""测试单个插件 onload 报错时 load_all 不应抛出 而是返回 Failure"""
 	
 	root	= write_plugin(tmp_path, "onload_bad", onload="raise RuntimeError('onload boom')")
-	loader	= PluginLoader()
+	loader	= PluginLoader(host_services={})
 	
 	failures = run(loader.load_all(make_plugins(root)))
 	
@@ -135,7 +135,7 @@ def test_load_failure_removes_modules(tmp_path: Path) -> None:
 	"""测试 onload 报错时该插件的 sys.modules 残留被清掉"""
 	
 	root	= write_plugin(tmp_path, "onload_bad", onload="raise RuntimeError('onload boom')")
-	loader	= PluginLoader()
+	loader	= PluginLoader(host_services={})
 	
 	run(loader.load_all(make_plugins(root)))
 	
@@ -147,7 +147,7 @@ def test_load_failure_keeps_other_plugins(tmp_path: Path) -> None:
 	
 	good	= write_plugin(tmp_path, "plain")
 	bad		= write_plugin(tmp_path, "onload_bad", onload="raise RuntimeError('onload boom')")
-	loader	= PluginLoader()
+	loader	= PluginLoader(host_services={})
 	
 	run(loader.load_all(make_plugins(good, bad)))
 	
@@ -161,7 +161,7 @@ def test_prepare_failure_removes_modules(tmp_path: Path) -> None:
 	root	= write_plugin(
 		tmp_path, "no_entry", entry="main:Nope",
 		entry_body="class Other: pass\n")
-	loader	= PluginLoader()
+	loader	= PluginLoader(host_services={})
 	
 	run(loader.load_all(make_plugins(root)))
 	
@@ -174,7 +174,7 @@ def test_topological_order(tmp_path: Path) -> None:
 	
 	root_a	= write_plugin(tmp_path, "dep_a", mpm=("dep_b",))
 	root_b	= write_plugin(tmp_path, "dep_b")
-	loader	= PluginLoader()
+	loader	= PluginLoader(host_services={})
 	
 	# 故意先传依赖方
 	run(loader.load_all(make_plugins(root_a, root_b)))
@@ -187,7 +187,7 @@ def test_fast_fail_direct(tmp_path: Path) -> None:
 	
 	root_a	= write_plugin(tmp_path, "dep_a", mpm=("dep_b",))
 	root_b	= write_plugin(tmp_path, "dep_b", onload="raise RuntimeError('onload boom')")
-	loader	= PluginLoader()
+	loader	= PluginLoader(host_services={})
 	
 	failures = run(loader.load_all(make_plugins(root_a, root_b)))
 	
@@ -203,7 +203,7 @@ def test_fast_fail_chain(tmp_path: Path) -> None:
 	root_c	= write_plugin(tmp_path, "dep_c", mpm=("dep_a",))
 	root_a	= write_plugin(tmp_path, "dep_a", mpm=("dep_b",))
 	root_b	= write_plugin(tmp_path, "dep_b", onload="raise RuntimeError('onload boom')")
-	loader	= PluginLoader()
+	loader	= PluginLoader(host_services={})
 	
 	failures = run(loader.load_all(make_plugins(root_c, root_a, root_b)))
 	
@@ -216,7 +216,7 @@ def test_fast_fail_reason_mentions_dependence(tmp_path: Path) -> None:
 	
 	root_a	= write_plugin(tmp_path, "dep_a", mpm=("dep_b",))
 	root_b	= write_plugin(tmp_path, "dep_b", onload="raise RuntimeError('onload boom')")
-	loader	= PluginLoader()
+	loader	= PluginLoader(host_services={})
 	
 	failures = run(loader.load_all(make_plugins(root_a, root_b)))
 	
@@ -230,7 +230,7 @@ def test_no_fast_fail_when_dependence_ok(tmp_path: Path) -> None:
 	
 	root_a	= write_plugin(tmp_path, "dep_a", mpm=("dep_b",))
 	root_b	= write_plugin(tmp_path, "dep_b")
-	loader	= PluginLoader()
+	loader	= PluginLoader(host_services={})
 	
 	failures = run(loader.load_all(make_plugins(root_a, root_b)))
 	
@@ -242,7 +242,7 @@ def test_incremental_load(tmp_path: Path) -> None:
 	"""测试重复 load_all 时已加载插件被静默跳过 不产生重复实例"""
 	
 	root	= write_plugin(tmp_path, "plain")
-	loader	= PluginLoader()
+	loader	= PluginLoader(host_services={})
 	
 	run(loader.load_all(make_plugins(root)))
 	failures = run(loader.load_all(make_plugins(root)))
@@ -254,7 +254,7 @@ def test_empty_descriptors() -> None:
 	
 	"""测试空 descriptors 时什么都不做"""
 	
-	loader = PluginLoader()
+	loader = PluginLoader(host_services={})
 	
 	failures = run(loader.load_all({}))
 	
@@ -271,7 +271,7 @@ def test_missing_manifest(tmp_path: Path) -> None:
 	
 	empty = tmp_path / "nomanifest"
 	empty.mkdir()
-	loader = PluginLoader()
+	loader = PluginLoader(host_services={})
 	
 	with pytest.raises(FileNotFoundError):
 		run(loader.load_all({str(empty): {}}))
@@ -282,7 +282,7 @@ def test_duplicate_name(tmp_path: Path) -> None:
 	
 	root_a	= write_plugin(tmp_path / "one", "dupe")
 	root_b	= write_plugin(tmp_path / "two", "dupe")
-	loader	= PluginLoader()
+	loader	= PluginLoader(host_services={})
 	
 	with pytest.raises(PluginSameNameError):
 		run(loader.load_all(make_plugins(root_a, root_b)))
@@ -293,7 +293,7 @@ def test_duplicate_name_aborts_before_loading(tmp_path: Path) -> None:
 	
 	root_a	= write_plugin(tmp_path / "one", "dupe")
 	root_b	= write_plugin(tmp_path / "two", "dupe")
-	loader	= PluginLoader()
+	loader	= PluginLoader(host_services={})
 	
 	with pytest.raises(PluginSameNameError):
 		run(loader.load_all(make_plugins(root_a, root_b)))
@@ -388,7 +388,7 @@ def test_unload_error_still_unregisters(tmp_path: Path) -> None:
 	"""测试插件 unload 报错时 loader 仍会移除它的 sys.modules 与实例"""
 	
 	root	= write_plugin(tmp_path, "unload_bad", unload="raise RuntimeError('unload boom')")
-	loader	= PluginLoader()
+	loader	= PluginLoader(host_services={})
 	
 	run(loader.load_all(make_plugins(root)))
 	failures = run(loader.unload_all())

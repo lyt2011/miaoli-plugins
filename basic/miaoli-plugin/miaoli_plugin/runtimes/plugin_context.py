@@ -11,22 +11,26 @@ class PluginContext:
 	
 	"""
 	插件运行时的上下文
-	_services / _disposers 归框架管理 只能原地修改 (下标 / append)
+	_host / _services / _disposers 归框架管理 只能原地修改 (下标 / append)
 	重新绑定字段或往实例挂新属性会抛 FrozenInstanceError
+	_host 是宿主注入的服务 约定只读 插件技术上能改但绕过框架后果自负
+	_services 是插件自己 provide 的服务 由同一个 loader 的所有插件共享
 	"""
 	
-	_services	: Dict[str, Any]	= field(default_factory=dict)
+	_host		: Dict[str, Any]	= field(default_factory=dict) # 宿主提供的服务 只读
+	_services	: Dict[str, Any]	= field(default_factory=dict) # 插件之间的服务 可读可写
 	_disposers	: List[Disposer]	= field(default_factory=list)
 	
 	@classmethod
-	def shared(cls, services: Dict[str, Any]) -> Self:
+	def shared(cls, host: Dict[str, Any], services: Dict[str, Any]) -> Self:
 		
 		"""
-		构造一个 services 引用外部共享字典的上下文
-		用于 load_all 让所有插件共享同一份服务注册表
+		构造一个引用外部共享字典的上下文
+		只存引用不拷贝 外部原地改字典对 context 生效
+		用于 load_all 让所有插件共享同一份宿主服务表与插件服务表
 		"""
 		
-		return cls(services)
+		return cls(_host=host, _services=services)
 	
 	def add_disposer(self, disposer: Disposer) -> Disposer:
 		
@@ -46,16 +50,19 @@ class PluginContext:
 	def provide(self, name: str, value: Any) -> None:
 		
 		"""
-		提供一个服务 重名抛 ServiceSameNameError
+		提供一个服务 写进 self._services (插件表 不污染宿主表)
+		两张表都查重 撞了抛 ServiceSameNameError (source 标明撞的是 host 还是 plugin)
 		自动挂一个 disposer 到 self._disposers 且不可撤销
 		返回 None
 		"""
 		
 		# 判重名 直接报错而不是静默覆盖
+		if name in self._host:
+			raise ServiceSameNameError(name=name, source="host")
 		if name in self._services:
-			raise ServiceSameNameError(name=name)
+			raise ServiceSameNameError(name=name, source="plugin")
 		
-		# 先挂服务
+		# 先挂服务 写到 _services 避免污染宿主服务字典
 		self._services[name] = value
 		
 		# 需要单独写函数 不然 lambda 会返回 Any 不符合语义
@@ -69,14 +76,18 @@ class PluginContext:
 	def require(self, name: str, check: bool) -> Any:
 		
 		"""
-		获取一个服务
-		check=True 时缺服务返回 NoService 哨兵
-		check=False 时缺服务抛 NoServiceError
+		获取一个服务 先查插件表再查宿主表 (两张表不会同名 因为 provide 查重)
+		check 假时缺服务返回 NoService 哨兵 check 真时缺服务抛 NoServiceError
+		值为 None 的服务按存在处理 原样返回
 		"""
 		
-		# 用 NoService 哨兵解决值为 None 误报错的问题
-		value = self._services.get(name, NoService)
-		if value is NoService and not check:
-			raise NoServiceError(name=name)
+		# 从宿主或内网获取服务 顺序不重要 已去重
+		if name in self._services:
+			return self._services[name]
+		if name in self._host:
+			return self._host[name]
 		
-		return value
+		if not check:
+			return NoService
+		
+		raise NoServiceError(name=name)

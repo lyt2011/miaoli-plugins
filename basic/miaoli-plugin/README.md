@@ -93,7 +93,8 @@ import asyncio
 from miaoli_plugin	import PluginLoader
 
 
-loader = PluginLoader()
+# host_services 是宿主提供给插件的服务 必填 没有就传空表
+loader = PluginLoader(host_services={})
 
 failures = asyncio.run(loader.load_all({
 	"plugins/my_plugin": {},
@@ -116,34 +117,52 @@ asyncio.run(loader.unload_all())
 
 增量加载还有三个坑：收集发生在跳过之前，本批所有条目都会先读 `manifest.toml` 并校验，已加载插件的目录被删或清单被改坏，第二次 `load_all` 照样会在收集期抛异常；已加载插件的 `config` 不会更新（实例保留第一次的）；改 `metadata.name` 再调 `load_all` 会把同一目录再实例化一遍，旧实例和旧模块都留着。
 
-## 插件间共享服务（`PluginContext`）
+## 共享服务（`PluginContext`）
 
-插件之间通过 `PluginContext` 协作：一个插件「提供」服务，别的插件「取用」。同一个 `PluginLoader` 加载的所有插件共享**同一份**服务注册表。
+服务分**两张表**，都通过 `PluginContext.require()` 取用：
+
+- **宿主服务表**（`_host`）—— `PluginLoader(host_services={...})` 注入，插件**只读**。宿主决定提供什么，插件决定「没有这个服务时怎么办」。
+- **插件服务表**（`_services`）—— 插件自己 `provide()` 写入，该 loader 的所有插件共享。
 
 ```python
-# 插件 A：提供一个服务
+# 宿主：注入外部能力
+loader = PluginLoader(host_services={
+	"host.notify": notifier,
+})
+
+# 插件 A：提供一个服务给别的插件
 class PluginA(BasePlugin):
 	async def onload(self) -> None:
 		self.context.provide("greeting", "hello from A")
 
-# 插件 B：取用 A 的服务
+# 插件 B：取用宿主服务和插件服务
 class PluginB(BasePlugin):
 	async def onload(self) -> None:
-		text = self.context.require("greeting", check=False)	# 缺了会抛 NoServiceError
-		print(text)
+		text	= self.context.require("greeting", check=True)	# 缺了会抛 NoServiceError
+		notify	= self.context.require("host.notify", check=False)	# 缺了拿到 NoService
+		
+		if notify is not NoService:
+			notify("B 已加载")
 ```
 
 语义要点：
 
 | 事项 | 行为 |
 | --- | --- |
-| `provide(name, value)` | 注册服务（返回 `None`）；**重名直接抛 `ServiceSameNameError`**（不静默覆盖）；自动挂一个 disposer，卸载时把该服务从注册表移除 |
-| `require(name, check)` | 取服务；`check` **必填无默认值**。`check=False` 时缺服务抛 `NoServiceError`；`check=True` 时缺服务返回哨兵 `NoService`（裸 `object()`，必须用 `is NoService` 判断，拿它做 `if not value` 永远为假）。`provide(name, None)` 存进去的 `None` 会原样返回，不会误判成缺服务 |
-| 共享范围 | 注册表由 `PluginLoader.__init__` 建一份 `self._services`，该 loader 的所有插件共享（跨多次 `load_all` 也是同一份，直到 `unload_all()` 才清空）；A 提供的服务，B 在 A 之后加载就能取到 |
-| 加载顺序 | 靠 `dependence.mpm` 拓扑排序保证；没声明依赖就取用别人的服务，可能因顺序不对而取不到 |
+| `PluginLoader(host_services)` | **必填**（没有就传 `{}`）。loader 对传入的字典做**浅拷贝**：外部之后改原字典不影响 loader，但字典里的**值对象**仍是同一引用，宿主原地改对象插件立刻能看到 |
+| `provide(name, value)` | 注册到**插件表**（返回 `None`）；**两张表都查重**，撞了直接抛 `ServiceSameNameError`（不静默覆盖，`.source` 是 `"host"` 或 `"plugin"`）；自动挂一个 disposer，卸载时把该服务从注册表移除 |
+| `require(name, check)` | 取服务，**先查插件表再查宿主表**（两张表同名不可能，因为 `provide` 查重）；`check` **必填无默认值**，语义是「**是否强制要求存在**」：`check=True` 缺服务抛 `NoServiceError`；`check=False` 缺服务返回哨兵 `NoService`（裸 `object()`，必须用 `is NoService` 判断，拿它做 `if not value` 永远为假）。值为 `None` 的服务按「存在」处理，原样返回，不会误判成缺服务 |
+| 共享范围 | 插件表由 `PluginLoader.__init__` 建一份 `self._services`，该 loader 的所有插件共享（跨多次 `load_all` 也是同一份，直到 `unload_all()` 才清空）；A 提供的服务，B 在 A 之后加载就能取到 |
+| 宿主服务生命周期 | `unload_all()` **只清插件表**，宿主表原样保留；同一个 loader 卸载后再加载，宿主服务仍然可用。宿主服务不由插件关闭，也不算 `unload_all()` 结尾 warning 里的「残留」 |
+| 加载顺序 | 靠 `dependence.mpm` 拓扑排序保证；没声明依赖就取用别人的服务，可能因顺序不对而取不到。宿主服务**不参与**拓扑排序（它们加载前就准备好了） |
 | `add_disposer(disposer)` | 追加清理函数，返回一个「撤销器」；调用撤销器可提前把该 disposer 移出列表。`provide` 自动挂的 disposer 不暴露撤销器 |
 
-`PluginContext` 的两个字段 `_services` / `_disposers` 以 `_` 开头，表示**归框架管理**——只能原地修改（下标 / `.clear()` / `.append()`），重新赋值字段或往实例挂新属性会抛 `FrozenInstanceError`；改坏逻辑框架不负责。
+`PluginContext` 的三个字段 `_host` / `_services` / `_disposers` 以 `_` 开头，表示**框架内部件**。这是本包贯穿始终的契约：
+
+- **`_` 开头的东西允许插件读写**，框架不拦；
+- 但**改坏了后果自负**——框架不为你的越界操作做任何保护或回滚。
+
+`frozen=True` 只防「重新绑定字段」（`ctx._services = {}` 会抛 `FrozenInstanceError`），防不住 `.clear()` / `.append()` 这类原地修改。所以 `_host` 的「只读」是**使用约定**，不是技术限制：插件技术上能 `context._host.clear()`（实测会把 loader 的宿主服务表一起清空），但那是绕过框架，出了事别找框架。
 
 ## 加载语义
 
@@ -156,8 +175,8 @@ class PluginB(BasePlugin):
 | 第二阶段出错 | 单个插件 `prepare` 或 `onload` 出错：**记一条 `Failure` + 全部加载结束后统一 `remove_module(name)` 清 `sys.modules` + 跳过该插件**，不中断其他插件，不回滚已加载的。只捕获 `Exception`，`CancelledError` 等 `BaseException` 会中断整次加载 |
 | 依赖失败 fast-fail | 某插件加载失败后，依赖它的插件（`dependence.mpm` 命中失败名单）不再尝试加载，直接记一条 `Failure`（`reason` 里带上失败的依赖名）；沿依赖链逐级传递 |
 | 增量加载 | 第二次 `load_all` 时 `instances` 里已有的名字静默跳过，不重复实例化；但依赖必须在本批 `descriptors` 里再次出现，否则按依赖缺失抛 `DependenceMissingError` |
-| 卸载 | `unload_all()` 按**加载顺序的逆序**；单个插件卸载报错只记一条 `Failure`、继续卸下一个；无论如何都会 `remove_module`，最后清空 `_instances` 与 `_services`。只捕获 `Exception`，`CancelledError` 等 `BaseException` 会中断整次卸载并留下未清理状态 |
-| 服务注册表残留 | `unload_all()` 结束后若注册表还有服务，打一条 warning 并清空；**残留只告警，不计入 `Failure`**，返回的列表仍可能是空的 |
+| 卸载 | `unload_all()` 按**加载顺序的逆序**；单个插件卸载报错只记一条 `Failure`、继续卸下一个；无论如何都会 `remove_module`，最后清空 `_instances` 与**插件服务表** `_services`（宿主服务表 `_host_services` 不动）。只捕获 `Exception`，`CancelledError` 等 `BaseException` 会中断整次卸载并留下未清理状态 |
+| 服务注册表残留 | `unload_all()` 结束后若**插件服务表**还有服务，打一条 warning 并清空；**残留只告警，不计入 `Failure`**，返回的列表仍可能是空的。宿主服务不算残留 |
 
 `dependence.pip` 只是清单字段，加载器**不会替你装**；`dependence.mpm` 才参与拓扑排序。
 
@@ -189,16 +208,17 @@ class PluginB(BasePlugin):
 
 ### PluginContext
 
-`PluginContext` 是 `@dataclass(frozen=True)`，只有两个字段：
+`PluginContext` 是 `@dataclass(frozen=True)`，有三个字段：
 
-- `_services: Dict[str, Any]` —— 服务注册表（`PluginLoader.__init__` 建一份，该 loader 的所有插件共享同一份，`unload_all()` 时清空）；
+- `_host: Dict[str, Any]` —— **宿主服务表**（`PluginLoader(host_services=...)` 浅拷贝进来的，插件只读；`unload_all()` 不碰它）；
+- `_services: Dict[str, Any]` —— **插件服务表**（`PluginLoader.__init__` 建一份，该 loader 的所有插件共享同一份，`unload_all()` 时清空）；
 - `_disposers: List[Disposer]` —— 清理函数列表（每个插件各一份）。
 
 `Disposer` 的类型是 `Callable[[], Awaitable[None] | None]`：同步函数返回 `None`，异步函数返回可 await 的协程，两种都支持。
 
 `frozen=True` 只防「重新绑定字段」（`ctx._services = {}` 会抛 `FrozenInstanceError`），防不住 `.clear()` / `.append()` 这类原地修改——所以字段用 `_` 前缀标明「框架内部件」。
 
-构造用 `PluginContext.shared(services)`（共享一份服务注册表）或 `PluginContext()`（空）。
+构造用 `PluginContext.shared(host, services)`（两个参数都必填，只存引用，外部原地改字典对 context 生效；`load_all` 就是用它把两张表共享给所有插件）或 `PluginContext()`（两张表都是空字典）。
 
 方法：`provide` / `require` / `add_disposer`。
 
@@ -216,7 +236,7 @@ class PluginB(BasePlugin):
 | `errors` | `DependenceError`, `DependenceCircularError`, `DependenceMissingError`, `EntryPointNotFound`, `PluginSameNameError`, `ServiceSameNameError`, `NoServiceError` |
 | `utils` | `tpsort`, `remove_module` |
 
-错误类的字段：`PluginSameNameError.name`、`ServiceSameNameError.name`、`NoServiceError.name`、`EntryPointNotFound.path` / `.name` / `.entry`；`DependenceMissingError.missing` 是 `{节点: {缺失依赖}}`，`DependenceCircularError.remaining` 是 `{节点: {尚未满足的依赖}}`（含卡在环下游的节点，不止环内）。`DependenceError` 是 `DependenceMissingError` / `DependenceCircularError` 的基类。
+错误类的字段：`PluginSameNameError.name`、`ServiceSameNameError.name` / `.source`（`"host"` 或 `"plugin"`，标出撞的是哪张表）、`NoServiceError.name`、`EntryPointNotFound.path` / `.name` / `.entry`；`DependenceMissingError.missing` 是 `{节点: {缺失依赖}}`，`DependenceCircularError.remaining` 是 `{节点: {尚未满足的依赖}}`（含卡在环下游的节点，不止环内）。`DependenceError` 是 `DependenceMissingError` / `DependenceCircularError` 的基类。
 
 `utils.tpsort(data: Dict[str, Iterable[str]]) -> List[str]` 是底层拓扑排序：输入 `名字 -> 依赖名集合`，返回依赖在前的名字列表（同层无依赖的节点按输入顺序输出；不修改入参，内部先深拷贝成集合）。**只支持 list / set / tuple 这类可重复迭代的容器**——传生成器等一次性迭代器会被缺失检查消费掉，后面拿到空依赖，静默排出错误顺序（不报错）。依赖名不在 `data` 里抛 `DependenceMissingError(missing={名字: {缺失依赖}})`，成环抛 `DependenceCircularError(remaining={名字: {尚未满足的依赖}})`。`tpsort_collections` 就是「按 `Collection` 查重 + 拼出 name→dependence.mpm 再调它」。
 
@@ -281,4 +301,5 @@ miaoli_plugin/
 - `manifest.toml` 必须是 UTF-8、**不能带 BOM**。`tomllib` 遇到 BOM 会直接 `TOMLDecodeError`。
 - 插件名会被直接当成 `sys.modules` 里的**顶层包名**用，别跟标准库重名：加载会遮住真的标准库（`sys.modules["json"]` 变成插件包）；之后 `unload_all()` 的 `remove_module(插件名)` 会把这条记录删掉，真正的标准库模块不会自动回来（要再 `import` 一次才恢复；但如果插件目录的**父目录**在 `sys.path` 上，重新 import 又会拿到插件包）。如果该插件加载失败，`prepare_plugin` 可能已经把插件包写进同名键，`load_all` 的清理照样 `remove_module(插件名)`；如果该插件被 fast-fail（根本没走到 `prepare_plugin`），`remove_module(插件名)` 仍会把同名的真标准库条目删掉。
 - `remove_module(name)` 会清掉 `name` 以及所有 `name.` 开头的子模块条目。所以别用带点的插件名：同时有 `a` 和 `a.b` 两个插件时，`unload_all` 按加载顺序逆序卸，**先加载 `a.b`、后加载 `a`** 就会先卸 `a`、把 `a.b` 的模块一起删掉，`a.b` 的 `unload` 再 import 自己的子模块就会失败（记一条 `Failure`，异常是 `ExceptionGroup`）。同样的前缀删除也发生在 `load_all` 的失败清理里：`a` 加载失败时，即使 `a.b` 已经成功加载，`a.b` 的模块也会被一并删掉，但实例还留在 `instances` 里。
-- **已知缺陷**：插件在 `onload` 里 `provide` 了服务之后才报错时，`load_all` 只清 `sys.modules`，不会跑该插件的 disposer，服务会残留在共享注册表里。`unload_all` 结尾的 warning 能发现残留，但不会自动修复。
+- **已知缺陷**：插件在 `onload` 里 `provide` 了服务之后才报错时，`load_all` 只清 `sys.modules`，不会跑该插件的 disposer，服务会残留在**插件服务表**里。`unload_all` 结尾的 warning 能发现残留，但不会自动修复。这个坑对「插件向宿主订阅回调」尤其危险：插件没加载成功，回调却还挂在宿主对象上，而框架不会替它退订。
+- 宿主服务是**浅拷贝**进 loader 的：之后外部改原字典不影响 loader，但字典里的值对象仍是同一引用。要换实现就换对象本身，别指望改字典能生效。

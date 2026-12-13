@@ -15,13 +15,25 @@ class PluginLoader:
 	
 	"""插件加载器"""
 	
-	_services	: Dict[str, Any]
-	_instances	: List[BasePlugin]
+	_services		: Dict[str, Any]
+	_host_services	: Dict[str, Any]
+	_instances		: List[BasePlugin]
 	
 	
-	def __init__(self) -> None:
+	def __init__(self, host_services: Dict[str, Any]) -> None:
 		
-		self._services	= {}
+		"""
+		构造加载器
+		host_services 是宿主提供给插件的服务表 必填 (没有就传空字典)
+		这里只做浅拷贝 之后外部改原字典不影响加载器 但值对象仍是同一引用
+		插件服务表由加载器自己建 与宿主服务表分开
+		"""
+		
+		# 加载器提供的服务
+		self._services		= {}
+		self._host_services	= dict(host_services)
+		
+		# 存储的实例
 		self._instances	= []
 	
 	@property
@@ -81,7 +93,7 @@ class PluginLoader:
 				continue
 			
 			# 单独构建上下文 services 引用自 load_all 顶部
-			context = PluginContext.shared(self._services)
+			context = PluginContext.shared(host=self._host_services, services=self._services)
 			
 			# 安全的插件准备与加载
 			try:

@@ -12,6 +12,7 @@ from .events	import (
 
 from miaoli_pipeline				import GraphPipeline
 from miaoli_pipeline.graph_pipeline	import Function
+from miaoli_plugin					import PluginContext
 
 from langchain_core.messages	import BaseMessage
 
@@ -23,7 +24,7 @@ SERVICE_NAME = "agent"
 
 class Agent:
 	
-	"""独立的 Agent 服务对象：注册循环节点并跑图。"""
+	"""独立的 Agent 服务对象：注册循环节点并跑图（依赖 tool 服务）。"""
 	
 	ON_AGENT_START		= ON_AGENT_START
 	ON_TURN_START		= ON_TURN_START
@@ -36,8 +37,9 @@ class Agent:
 	GRAPH_EVENTS		= GRAPH_EVENTS
 	SERVICE_NAME		= SERVICE_NAME
 	
-	def __init__(self, pipeline: GraphPipeline) -> None:
-		self._pipeline = pipeline
+	def __init__(self, pipeline: GraphPipeline, context: PluginContext) -> None:
+		self._pipeline	= pipeline
+		self._context	= context
 	
 	def register_node(
 		self,
@@ -69,12 +71,16 @@ class Agent:
 		"""
 		以 messages 为输入跑一遍图 返回跑完后的消息列表。
 		thread_id 用于 checkpointer 恢复/保存该会话的状态。
+		跑图时从 PluginContext 取 tool 服务（ToolList，List[BaseTool]），
+		并以 context={"tool": tools} 传给处理器。
 		"""
+		
+		tools = self._context.require("tool", check=True)
 		
 		state = await self._pipeline.ainvoke(
 			{"messages": list(messages)},
 			thread_id=thread_id,
-			context=None,
+			context={"tool": tools},
 		)
 		
 		return state["messages"]

@@ -25,10 +25,11 @@ class BasicAgent(BasePlugin):
 	"""
 	基础 agent 插件。
 	
-	onload 时构建并编译一张包含 8 个循环事件的 GraphPipeline，
-	再创建独立的 Agent 服务对象并注册为服务 agent。
-	其他插件可通过 require("agent", check=True) 拿到 Agent，
-	再调用 register_node 注册事件处理器、调用 run_graph 跑图。
+		onload 时构建并编译一张包含 8 个循环事件的 GraphPipeline，
+		再创建独立的 Agent 服务对象（持有 PluginContext）并注册为服务 agent。
+		其他插件可通过 require("agent", check=True) 拿到 Agent，
+		再调用 register_node 注册事件处理器、调用 run_graph 跑图。
+		run_graph 会从 PluginContext 取 tool 服务并传给处理器。
 	"""
 	
 	ON_AGENT_START		= ON_AGENT_START
@@ -60,7 +61,7 @@ class BasicAgent(BasePlugin):
 		pipeline		= GraphPipeline(AgentState)
 		pipeline.wire(list(GRAPH_EVENTS))
 		pipeline.compile(checkpointer=checkpointer)
-		agent			= Agent(pipeline)
+		agent			= Agent(pipeline, self.context)
 		
 		self._checkpointer	= checkpointer
 		self._pipeline		= pipeline

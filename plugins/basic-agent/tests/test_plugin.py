@@ -1,9 +1,11 @@
-from miaoli_plugin	import PluginLoader
+from miaoli_plugin			import PluginLoader
+from miaoli_plugin.errors	import DependenceMissingError
 
 from langchain_core.messages	import AIMessage, HumanMessage
+from langchain_core.tools		import BaseTool
 
 from pathlib	import Path
-from typing		import Iterator
+from typing		import Iterator, List
 
 import asyncio
 import pytest
@@ -13,6 +15,21 @@ import sys
 PLUGIN_ROOT	= Path(__file__).resolve().parents[1]
 PLUGIN_NAME	= "basic_agent"
 SERVICE_NAME = "agent"
+
+
+class EchoTool(BaseTool):
+	
+	"""测试用工具"""
+	
+	name: str = "echo"
+	description: str = "回显输入"
+	
+	def _run(self, query: str) -> str:
+		return query
+
+
+def _make_tools() -> List[BaseTool]:
+	return [EchoTool()]
 
 
 def clear_modules() -> None:
@@ -42,7 +59,7 @@ def test_manifest_and_service() -> None:
 	
 	"""测试清单校验、加载成功与独立 Agent 服务暴露"""
 	
-	loader = PluginLoader(host_services={})
+	loader = PluginLoader(host_services={"tool": _make_tools()})
 	failures = run(loader.load_all({str(PLUGIN_ROOT): {}}))
 	
 	assert failures == []
@@ -50,9 +67,10 @@ def test_manifest_and_service() -> None:
 	plugin = loader.instances[PLUGIN_NAME]
 	assert plugin.manifest.entry == "main:BasicAgent"
 	assert plugin.manifest.metadata.name == PLUGIN_NAME
-	assert plugin.manifest.metadata.version == "0.2.0"
+	assert plugin.manifest.metadata.version == "0.3.0"
 	assert plugin.manifest.dependence.pip == {
 		"miaoli-pipeline", "langchain-core", "langgraph"}
+	assert plugin.manifest.service.require == {"tool"}
 	assert plugin.manifest.service.provide == {SERVICE_NAME}
 	
 	service = plugin.context.require(SERVICE_NAME, check=True)
@@ -85,26 +103,28 @@ def test_manifest_and_service() -> None:
 
 def test_run_graph() -> None:
 	
-	"""测试通过 Agent 服务注册处理器后跑图返回消息列表"""
+	"""测试通过 Agent 服务注册处理器后跑图返回消息列表并传入工具列表"""
 	
 	async def scenario() -> None:
 		
-		loader = PluginLoader(host_services={})
+		tools = _make_tools()
+		loader = PluginLoader(host_services={"tool": tools})
 		failures = await loader.load_all({str(PLUGIN_ROOT): {}})
 		assert failures == []
 		
 		plugin = loader.instances[PLUGIN_NAME]
 		service = plugin.context.require(SERVICE_NAME, check=True)
 		
-		async def on_agent_start(state, thread_id):
-			return {"messages": [AIMessage(content=f"hello from agent: {thread_id}")]}
+		async def on_agent_start(state, context):
+			assert context["tool"] is tools
+			return {"messages": [AIMessage(content=f"tools: {len(context['tool'])}")]}
 		
 		undo = service.register_node(service.ON_AGENT_START, on_agent_start)
 		
 		result = await service.run_graph(
 			[HumanMessage(content="hi")], "thread-1")
 		assert [message.content for message in result] == [
-			"hi", "hello from agent: thread-1"]
+			"hi", "tools: 1"]
 		
 		undo()
 		
@@ -114,13 +134,25 @@ def test_run_graph() -> None:
 	run(scenario())
 
 
+def test_missing_tool_service() -> None:
+	
+	"""测试缺少 tool 服务时加载在排序期报错"""
+	
+	loader = PluginLoader(host_services={})
+	
+	with pytest.raises(DependenceMissingError):
+		run(loader.load_all({str(PLUGIN_ROOT): {}}))
+	
+	assert loader.instances == {}
+
+
 def test_register_unknown_event() -> None:
 	
 	"""测试未知事件名被拒绝"""
 	
 	async def scenario() -> None:
 		
-		loader = PluginLoader(host_services={})
+		loader = PluginLoader(host_services={"tool": _make_tools()})
 		failures = await loader.load_all({str(PLUGIN_ROOT): {}})
 		assert failures == []
 		
@@ -142,7 +174,7 @@ def test_invalid_checkpointer_config() -> None:
 	
 	"""测试 config.checkpointer 类型不对时加载失败且不留服务"""
 	
-	loader = PluginLoader(host_services={})
+	loader = PluginLoader(host_services={"tool": _make_tools()})
 	failures = run(loader.load_all({
 		str(PLUGIN_ROOT): {"checkpointer": object()},
 	}))

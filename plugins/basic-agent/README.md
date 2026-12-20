@@ -17,11 +17,13 @@ pip install miaoli-pipeline langchain-core langgraph
 
 ```toml
 [service]
-require = []
+require = ["tool"]
 provide = ["agent"]
 ```
 
 `dependence.mpm` 从 0.8.0 起不再参与排序。
+`tool` 服务提供 `ToolList`（`List[BaseTool]`），由 `basic-tool` 插件提供；
+加载器会保证提供 `tool` 的插件先于本插件加载。
 
 ## 目录
 
@@ -101,6 +103,11 @@ async def run_graph(
 `messages` 列表。`thread_id` 交给 checkpointer 恢复/保存会话状态。
 `GraphPipeline` 抛出的异常（包括 `PipelineAborted`）原样向上传播。
 
+`run_graph` 会先通过插件上下文执行 `ctx.require("tool", check=True)` 取工具列表，
+再以 `context={"tool": tools}` 调 `GraphPipeline.ainvoke`；处理器声明 `context`
+参数即可收到 `{"tool": List[BaseTool]}`。缺少 `tool` 服务时加载期报
+`DependenceMissingError`，运行期 `require` 抛 `NoServiceError`。
+
 ```python
 def register_node(
     self,
@@ -115,12 +122,12 @@ def register_node(
 
 处理器签名与 miaoli-pipeline 一致：按函数签名按需注入 `state`、`context`、`thread_id`
 （声明哪个注入哪个，没声明的参数必须带默认值，否则 `register_node` 抛 `TypeError`），
-返回 `dict | Action | None`。当前 `GraphPipeline` 的 `context_schema` 为 `None`，
-所以注入的 `context` 是 `None`；状态只暴露 `messages` 通道。
+返回 `dict | Action | None`。注入的 `context` 是 `{"tool": List[BaseTool]}`；
+状态只暴露 `messages` 通道。
 
 ## 生命周期与清理
 
-- `onload` 先解析配置并构建/编译图，再创建 `Agent` 对象，最后才 `provide` 服务，
+- `onload` 先解析配置并构建/编译图，再创建 `Agent` 对象（传入 `self.context`），最后才 `provide` 服务，
   确保服务只在图就绪后对外可见；0.8.0 起框架也会在加载失败时逆序执行 disposer 回滚 `provide`。
 - `unload` 只丢弃管线与 Agent 引用；图没有后台任务，宿主传入的 checkpointer 不由插件关闭。
 - `provide` 自动挂的 disposer 会在卸载时移除 `agent` 服务。

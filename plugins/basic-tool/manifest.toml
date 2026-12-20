@@ -1,0 +1,15 @@
+entry = "main:BasicTool"
+
+[metadata]
+name = "basic_tool"
+version = "0.1.0"
+author = "超·乃依"
+description = "喵璃的基础工具插件：提供工具列表服务 tool，供其他插件注册与注销 BaseTool"
+
+[dependence]
+pip = ["langchain-core"]
+mpm = []
+
+[service]
+require = []
+provide = ["tool"]

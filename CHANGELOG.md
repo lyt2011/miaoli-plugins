@@ -7,7 +7,7 @@
 
 > **提交前**：重写本文件的「当前版本」一节，把这次改动写进去。
 
-## v1.10.0 - 2026-12-20
+## v1.10.1 - 2026-12-20
 
 `miaoli-plugin` 0.8.0 服务声明契约（破坏性）、`miaoli-pipeline` 0.1.4 风格统一、`miaoli-graph-channel` 0.2.2 / `miaoli-saver` 0.1.4 元数据更新；`plugins/basic-agent-loop` 首次纳入版本库，仓库根新增 `ruff.toml`。
 
@@ -31,12 +31,15 @@
 
 ### Released
 
-- 已发布到 PyPI：`miaoli-graph-channel` 0.2.1、`miaoli-pipeline` 0.1.3、`miaoli-saver` 0.1.3（均从对应已提交状态构建）。
-- 本次提交的 `miaoli-plugin` 0.8.0、`miaoli-pipeline` 0.1.4、`miaoli-graph-channel` 0.2.2、`miaoli-saver` 0.1.4 将在提交推送后由各包 owner 发布。
+- 已发布到 PyPI（均从对应已提交状态构建）：
+  - `miaoli-plugin` 0.8.0
+  - `miaoli-pipeline` 0.1.3、0.1.4
+  - `miaoli-graph-channel` 0.2.1、0.2.2
+  - `miaoli-saver` 0.1.3、0.1.4
 
 ### Note
 
-- 当前可安装的包 4 个：`miaoli-graph-channel` 0.2.2、`miaoli-pipeline` 0.1.4、`miaoli-plugin` 0.8.0、`miaoli-saver` 0.1.4；仓库版本号 `v1.10.0` 与包版本号无关。
+- 当前可安装的包 4 个：`miaoli-graph-channel` 0.2.2、`miaoli-pipeline` 0.1.4、`miaoli-plugin` 0.8.0、`miaoli-saver` 0.1.4；仓库版本号 `v1.10.1` 与包版本号无关。
 - 许可证统一为 MITNC-1.0（SPDX: `LicenseRef-MITNC-1.0`），各包根目录带 `LICENSE`。
 - 外部 `miaoli_bot` 的处理器仍使用 `runtime` 参数，需要同步迁移为 `state` / `context` / `thread_id`；使用 `miaoli-plugin` 的插件 `manifest.toml` 需要补 `[service]` 表。
 - 构建时若在隔离环境里连默认 PyPI 源失败，带环境变量：

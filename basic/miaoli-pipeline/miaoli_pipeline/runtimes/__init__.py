@@ -1,4 +1,7 @@
-from .handler	import Handler
+from .handler	import Handler, resolve_injected
 
 
-__all__ = ("Handler",)
+__all__ = (
+	"Handler",
+	"resolve_injected",
+)

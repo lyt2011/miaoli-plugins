@@ -1,9 +1,9 @@
 """把同一个事件里多个处理器的产出折叠成一份增量，以及把增量并回 state。"""
 
-from langgraph.types				import Overwrite
 from langgraph._internal._typing	import MISSING
 
 from .apply_deltas	import apply_deltas
+from ..actions.overwrite	import Overwrite
 
 from typing	import Any, Dict, Mapping
 
@@ -12,7 +12,7 @@ def merge_into_state(state: Mapping[str, Any], delta: Mapping[str, Any], channel
 	
 	"""
 	把 delta 合并进 state 得到新状态
-	OverWrite 在此被展开/消费
+	Overwrite 在此被展开/消费（本包自维护的替换标记）
 	"""
 	
 	merged	= dict(state)
@@ -37,7 +37,7 @@ def merge_into_state(state: Mapping[str, Any], delta: Mapping[str, Any], channel
 
 def merge_into_updates(accumulated: Mapping[str, Any], delta: Mapping[str, Any], channels: Mapping[str, Any]) -> Dict[str, Any]:
 	
-	"""把同一个事件里多个处理器的产出折叠成一份增量"""
+	"""把同一个事件里多个处理器的产出折叠成一份增量（Overwrite 原样保留，交给调用方/图通道处理）"""
 	
 	merged	= dict(accumulated)
 	

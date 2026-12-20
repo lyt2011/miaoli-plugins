@@ -9,3 +9,20 @@ def test_pipeline_aborted() -> None:
 	
 	assert hasattr(exception, "reason")
 	assert exception.reason == reason
+	assert exception.updates == {}
+
+
+def test_pipeline_aborted_with_updates() -> None:
+	
+	"""PipelineAborted 携带中止前合并好的增量（复制一份，不共享入参）"""
+	
+	from miaoli_pipeline.errors	import PipelineAborted
+	
+	updates		= {"items": ["a"]}
+	exception	= PipelineAborted(reason="stop", updates=updates)
+	
+	assert exception.reason == "stop"
+	assert exception.updates == {"items": ["a"]}
+	
+	updates["other"] = 1
+	assert "other" not in exception.updates

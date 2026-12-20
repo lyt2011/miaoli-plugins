@@ -1,5 +1,5 @@
-from .tpsort			import tpsort
-from .remove_module		import remove_module
+from .tpsort		import tpsort
+from .remove_module	import remove_module
 
 
 __all__ = (

@@ -3,6 +3,7 @@ from ..sentinels	import NoService
 from ..types		import Disposer
 
 from dataclasses	import dataclass, field
+from inspect		import isawaitable
 from typing			import Any, Dict, List, Self
 
 
@@ -91,3 +92,26 @@ class PluginContext:
 			return NoService
 		
 		raise NoServiceError(name=name)
+	
+	async def _run_disposers(self) -> List[Exception]:
+		
+		"""
+		逆序执行并移除全部 disposer 同步异步混用 按返回值 isawaitable 判断
+		捕获到的 Exception 放进列表返回 不抛出 取消等 BaseException 照样中断
+		加载失败后的清理与 __unload__ 共用这一份逻辑
+		"""
+		
+		exceptions: List[Exception] = []
+		
+		for disposer in reversed(self._disposers):
+			try:
+				output = disposer()
+				if isawaitable(output):
+					await output
+			except Exception as exc:
+				exceptions.append(exc)
+			
+			if disposer in self._disposers:
+				self._disposers.remove(disposer)
+		
+		return exceptions

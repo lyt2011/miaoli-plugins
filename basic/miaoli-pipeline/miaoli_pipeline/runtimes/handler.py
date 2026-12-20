@@ -42,7 +42,7 @@ def resolve_injected(function: Callable[..., Any]) -> tuple[str, ...]:
 		
 		if parameter.default is Parameter.empty:
 			raise TypeError(
-				f"处理器参数 {name!r} 无法注入：只支持 {' / '.join(INJECTABLE_PARAMETERS)}，"
+				f"处理器参数 {name!r} 无法注入：只支持 {" / ".join(INJECTABLE_PARAMETERS)}，"
 				"其他参数必须带默认值"
 			)
 	

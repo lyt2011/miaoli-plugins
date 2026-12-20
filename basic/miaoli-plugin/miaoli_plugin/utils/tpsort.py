@@ -1,49 +1,81 @@
 from ..errors	import (
 	DependenceCircularError,
 	DependenceMissingError,
+	ServiceSameNameError,
 )
 
-from typing	import Dict, Iterable, List
+from typing	import Dict, List, Set
 
 
-def tpsort(data: Dict[str, Iterable[str]]) -> List[str]:
+def tpsort(
+	provides: Dict[str, Set[str]],
+	requires: Dict[str, Set[str]],
+	available: Set[str],
+) -> List[str]:
 	
 	"""
-	将 data 进行检查后拓扑排序 返回依赖在前的列表
-	依赖名不在 data 里抛 DependenceMissingError
-	存在环抛 DependenceCircularError (remaining 是 节点 -> 尚未满足的依赖集合 的映射)
-	只支持 list / set / tuple 这类可重复迭代的容器 生成器等一次性迭代器
-	会被缺失检查消费掉 后续排序拿到空依赖 静默给出错误顺序 (不会报错)
+	按服务提供与需求做拓扑排序 返回提供者在前的插件名列表
+	provides 是 插件 -> 提供的服务名集合 requires 是 插件 -> 需要的服务名集合
+	available 是加载前已可用的服务名 (宿主服务 + 已加载插件提供的服务)
+	同一服务被多个插件提供抛 ServiceSameNameError(source="plugin")
+	需求的服务 provides 与 available 都没覆盖抛 DependenceMissingError
+	成环抛 DependenceCircularError (remaining 是 插件 -> 尚未满足的服务名)
+	同层无依赖的节点按输入顺序输出 不修改入参
 	"""
 	
-	# 依赖缺失检查
-	missing = {}
-	for name, deps in data.items():
-		if lost := {dep for dep in deps if dep not in data}:
-			missing[name] = lost
+	# 服务名 -> 提供者插件名 顺便查同一批里的重复提供
+	providers: Dict[str, str] = {}
+	for plugin, services in provides.items():
+		for service in services:
+			if service in available or service in providers:
+				raise ServiceSameNameError(name=service, source="plugin")
+			providers[service] = plugin
 	
-	# 有缺失依赖直接一坨抛出去
+	# 需求检查 没人提供的服务直接收集报错
+	missing: Dict[str, Set[str]] = {}
+	for plugin, services in requires.items():
+		if lost := {service for service in services
+			if service not in available and service not in providers}:
+			missing[plugin] = lost
+	
 	if missing:
 		raise DependenceMissingError(missing=missing)
 	
-	replaced	= []
-	data_copy	= {name: set(deps) for name, deps in data.items()} # 深拷贝顺便去重
+	# 按输入顺序整理全部插件名 同层无依赖的节点要按输入顺序输出
+	names: List[str] = list(provides)
+	for plugin in requires:
+		if plugin not in provides:
+			names.append(plugin)
 	
-	while data_copy:
-		
-		# 找出所有无依赖的 一个都没有证明剩下的全在环里
-		no_dep = [name for name, deps in data_copy.items() if not deps]
-		if not no_dep:
-			raise DependenceCircularError(remaining=data_copy)
-		
-		# 去掉无依赖的键
-		for name in no_dep:
-			data_copy.pop(name)
-		
-		# 去掉其余节点对它们的引用
-		for deps in data_copy.values():
-			deps.difference_update(no_dep)
-		
-		replaced.extend(no_dep)
+	# 插件 -> 依赖的提供者插件集合 (已可用的服务不产生依赖边)
+	remaining: Dict[str, Set[str]] = {}
+	for plugin in names:
+		remaining[plugin] = {
+			providers[service] for service in requires.get(plugin, set())
+			if service not in available
+		}
 	
-	return replaced
+	ordered: List[str] = []
+	
+	while remaining:
+		
+		# 找出所有依赖已满足的插件 一个都没有证明剩下的卡在环里
+		ready = [plugin for plugin, deps in remaining.items() if not deps]
+		if not ready:
+			left = set(remaining)
+			unresolved = {
+				plugin: {service for service in requires.get(plugin, set())
+					if service not in available and providers.get(service) in left}
+				for plugin in remaining
+			}
+			raise DependenceCircularError(remaining=unresolved)
+		
+		for plugin in ready:
+			remaining.pop(plugin)
+		
+		for deps in remaining.values():
+			deps.difference_update(ready)
+		
+		ordered.extend(ready)
+	
+	return ordered

@@ -1,9 +1,9 @@
 """把同一个事件里多个处理器的产出折叠成一份增量，以及把增量并回 state。"""
 
-from langgraph._internal._typing	import MISSING
-
-from .apply_deltas	import apply_deltas
+from .apply_deltas			import apply_deltas
 from ..actions.overwrite	import Overwrite
+
+from langgraph._internal._typing	import MISSING
 
 from typing	import Any, Dict, Mapping
 

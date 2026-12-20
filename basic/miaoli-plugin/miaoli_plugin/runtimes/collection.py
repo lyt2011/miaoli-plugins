@@ -1,6 +1,6 @@
-from ..models	import PluginDependence, PluginManifest
+from ..models	import PluginDependence, PluginManifest, PluginService
 
-from typing		import Any, Dict, NamedTuple
+from typing	import Any, Dict, NamedTuple
 
 
 class Collection(NamedTuple):
@@ -27,3 +27,10 @@ class Collection(NamedTuple):
 		"""插件依赖 取自 manifest.dependence"""
 		
 		return self.manifest.dependence
+	
+	@property
+	def service(self) -> PluginService:
+		
+		"""插件服务声明 取自 manifest.service"""
+		
+		return self.manifest.service

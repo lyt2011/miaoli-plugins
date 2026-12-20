@@ -1,16 +1,16 @@
-import asyncio
-import logging
-import operator
-from dataclasses import dataclass
-from typing import Annotated, TypedDict
-
-import pytest
-
-from langgraph.checkpoint.memory	import InMemorySaver
-
 from miaoli_pipeline			import GraphPipeline
 from miaoli_pipeline.actions	import Abort, Continue, Goto, Overwrite
 from miaoli_pipeline.errors		import PipelineAborted
+
+from langgraph.checkpoint.memory	import InMemorySaver
+
+from dataclasses	import dataclass
+from typing			import Annotated, TypedDict
+
+import asyncio
+import logging
+import operator
+import pytest
 
 
 class State(TypedDict, total=False):
@@ -60,7 +60,7 @@ def test_handler_injection_by_signature() -> None:
 	
 	async def with_default(state, marker="default"):
 		seen["marker"] = marker
-		return {"items": [f"default:{state['items'][0]}"]}
+		return {"items": [f"default:{state["items"][0]}"]}
 	
 	context = Context(tag="demo")
 	pipeline = make_pipeline(

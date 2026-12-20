@@ -2,8 +2,7 @@ from ..models	import PluginManifest
 from ..runtimes	import PluginContext
 
 from abc	import ABC, abstractmethod
-from inspect	import isawaitable
-from typing		import Self
+from typing	import Self
 
 
 class BasePlugin(ABC):
@@ -67,25 +66,13 @@ class BasePlugin(ABC):
 		exceptions = []
 		
 		# 先安全清理插件自己的东西
-		try: await self.unload()
-		except Exception as exc: exceptions.append(exc)
+		try:
+			await self.unload()
+		except Exception as exc:
+			exceptions.append(exc)
 		
 		# 再安全逆序清理 context._disposers 的东西
-		for disposer in reversed(self.context._disposers):
-			
-			# 异步同步混用
-			try:
-				output = disposer()
-				if isawaitable(output):
-					await output
-			
-			# 错误丢到 exceptions
-			except Exception as exc:
-				exceptions.append(exc)
-			
-			# 上面有 await
-			if disposer in self.context._disposers:
-				self.context._disposers.remove(disposer)
+		exceptions.extend(await self.context._run_disposers())
 		
 		# 如果有报错则合并为 ExceptionGroup
 		if exceptions:

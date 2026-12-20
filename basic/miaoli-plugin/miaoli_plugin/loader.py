@@ -1,9 +1,10 @@
 from .core		import collect_plugin, prepare_plugin, load_plugin, unload_plugin, tpsort_collections
+from .errors	import PluginSameNameError
 from .protocols	import BasePlugin
 from .runtimes	import Collection, Failure, PluginContext
 from .utils		import remove_module
 
-from typing	import Any, Dict, List
+from typing	import Any, Dict, List, Set
 
 import logging
 
@@ -45,17 +46,19 @@ class PluginLoader:
 		
 		"""
 		通过 path(str) -> config(dict) 映射表加载插件
+		按 manifest [service] 的提供与需求拓扑排序 提供者在先
 		收集期出错直接抛异常中断整次加载 (本次调用还没加载任何插件 此前已加载的实例不受影响)
-		对于依赖插件加载失败的插件会 fast-fail 跳过其加载并记录该插件的失败
+		所需服务的提供者加载失败时 fast-fail 跳过该插件并记录该插件的失败
 		返回一个装有多个 Failure 的列表 为空表示全部成功
 		第二次加载插件时为增量加载 对于 self.instances 已有的名字将会被静默跳过
-		但增量加载时依赖必须在本批 descriptors 里再次出现 否则按依赖缺失抛异常
+		宿主服务与已加载插件提供的服务都算已可用 需求不必在本批 descriptors 里再次出现
 		所有 Failure 都会统一 remove_module 清理 sys.modules (按插件名)
+		加载失败的插件会逆序执行其 context._disposers 回滚 provide / 订阅
 		只捕获 Exception 不捕获 BaseException (取消等会直接穿出并留下半截状态)
 		"""
 		
-		# 负责门禁守护
-		failed: List[str]	= []
+		# 记录加载失败插件声明的服务 供下游 fast-fail
+		failed_services: Set[str] = set()
 		
 		# 负责实际对象装载
 		failures	: List[Failure]		= []
@@ -65,28 +68,40 @@ class PluginLoader:
 		for path, config in descriptors.items():
 			collections.append(collect_plugin(path, config))
 		
+		# 整批先查重名 再过滤掉已经加载过的插件
+		seen: Set[str] = set()
+		for collection in collections:
+			if collection.name in seen:
+				raise PluginSameNameError(name=collection.name)
+			seen.add(collection.name)
+		
+		loaded_names	= set(self.instances)
+		pending			= [collection for collection in collections if collection.name not in loaded_names]
+		
 		# 拓扑序加载
-		for collection in tpsort_collections(collections):
+		sorted_collections = tpsort_collections(
+			pending,
+			host_services	= set(self._host_services),
+			plugin_services	= set(self._services),
+		)
+		
+		for collection in sorted_collections:
 			
 			# 短名引用
 			name		= collection.name
 			root		= collection.root
 			config		= collection.config
 			manifest	= collection.manifest
+			service		= collection.service
 			
-			# 对于已加载插件的跳过加载
-			if name in self.instances:
-				continue
+			# 所需服务的提供者失败后 fast-fail
+			if unavailable := service.require & failed_services:
 			
-			# 对于依赖炸了的插件直接fast-fail
-			if failed_dependences := [name for name in collection.dependence.mpm if name in failed]:
-			
-				# 过长 单独赋值
 				failure = Failure(name=name, root=root,
-					reason=f"插件下游依赖加载失败: {failed_dependences}")
+					reason=f"插件所需服务不可用: {sorted(unavailable)}")
 				
-				# 添加的是当前缺失依赖的插件的名字和 failure 对象
-				failed.append(name)
+				# 自己声明的提供也随之下线 让下游继续 fast-fail
+				failed_services.update(service.provide)
 				failures.append(failure)
 				
 				# 跳过该插件加载
@@ -107,8 +122,12 @@ class PluginLoader:
 				failure = Failure(name=name,
 					root=root, exception=exc, reason="插件加载失败")
 				
-				failed.append(name)
+				failed_services.update(service.provide)
 				failures.append(failure)
+				
+				# 失败插件也要跑 disposer 回滚 provide / 订阅 不掩盖原始异常
+				if cleanup_errors := await context._run_disposers():
+					LOGGER.warning(f"插件 {name} 加载失败后清理出错: {cleanup_errors}")
 			
 			else:
 				self._instances.append(instance)

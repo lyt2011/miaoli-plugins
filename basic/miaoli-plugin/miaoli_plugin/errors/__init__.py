@@ -1,4 +1,4 @@
-from .dependence_error	import DependenceCircularError, DependenceError, DependenceMissingError
+from .dependence_error		import DependenceCircularError, DependenceError, DependenceMissingError
 from .entry_point_not_found	import EntryPointNotFound
 from .no_service			import NoServiceError
 from .plugin_same_name		import PluginSameNameError

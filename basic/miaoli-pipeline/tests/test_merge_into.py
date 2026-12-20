@@ -1,10 +1,11 @@
-import operator
-from typing import Any
+from miaoli_pipeline.actions	import Overwrite
+from miaoli_pipeline.utils		import merge_into_state, merge_into_updates
 
 from langgraph.channels.binop	import BinaryOperatorAggregate
 
-from miaoli_pipeline.actions	import Overwrite
-from miaoli_pipeline.utils	import merge_into_state, merge_into_updates
+from typing	import Any
+
+import operator
 
 
 def make_channels() -> dict[str, Any]:

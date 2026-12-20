@@ -1,0 +1,132 @@
+# basic-agent-loop
+
+miaoli-plugin 的目录式插件：提供 agent 循环事件、节点注册与跑图。
+
+## 安装依赖
+
+插件本身由 `miaoli-plugin` 的 `PluginLoader` 从目录加载，不需要 pip 安装；
+`manifest.toml` 的 `dependence.pip` 只是声明，加载器不会代装。运行前需要：
+
+```bash
+pip install miaoli-pipeline langchain-core langgraph
+```
+
+需要 Python >= 3.12。
+
+`manifest.toml` 的 `[service]` 声明本插件提供的服务，加载器按它做拓扑排序：
+
+```toml
+[service]
+require = []
+provide = ["basic_agent_loop.loop"]
+```
+
+`dependence.mpm` 从 0.8.0 起不再参与排序。
+
+## 目录
+
+```
+basic-agent-loop/
+├── manifest.toml        # entry = "main:BasicAgentLoop"
+├── __init__.py          # 导出循环事件常量
+├── main.py              # BasicAgentLoop(BasePlugin)
+├── core/
+│   ├── events.py        # 8 个循环事件字符串 + GRAPH_EVENTS
+│   └── state.py         # AgentLoopState（messages 通道）
+├── runtimes/
+│   └── checkpointer.py  # resolve_checkpointer
+└── tests/
+```
+
+## 配置
+
+`config` 由宿主经 `PluginLoader.load_all({插件目录: config})` 传入，插件在 `onload`
+开头校验。目前只识别一个可选键：
+
+| 键 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `checkpointer` | `langgraph.checkpoint.base.BaseCheckpointSaver` | `InMemorySaver()` | 会话检查点存储；宿主传入时由宿主负责关闭/清理 |
+
+类型不对会在 `onload` 抛 `TypeError`，该插件记为 `Failure`，不会注册服务。
+
+## 服务
+
+加载成功后插件把自身注册为服务 `basic_agent_loop.loop`（插件服务表），
+其他插件可在自己的 `onload` 里取用：
+
+```python
+from langchain_core.messages import AIMessage
+
+async def onload(self) -> None:
+    loop = self.context.require("basic_agent_loop.loop", check=True)
+    
+    async def on_request(state, runtime):
+        return {"messages": [AIMessage(content="你好")]}
+    
+    self._undo = loop.register_node(loop.ON_REQUEST, on_request)
+```
+
+## 循环事件
+
+8 个事件字符串与 `miaoli_bot` 的 `consts/graph_events.py` 一致，
+顺序即图里节点的声明顺序（第一个事件是 `START` 的落点）：
+
+| 常量 | 字符串 |
+| --- | --- |
+| `ON_AGENT_START` | `__on_agent_start__` |
+| `ON_TURN_START` | `__on_turn_start__` |
+| `ON_BEFORE_REQUEST` | `__on_before_request__` |
+| `ON_REQUEST` | `__on_request__` |
+| `ON_AFTER_REQUEST` | `__on_after_request__` |
+| `ON_TOOL_CALLING` | `__on_tool_calling__` |
+| `ON_TURN_END` | `__on_turn_end__` |
+| `ON_AGENT_END` | `__on_agent_end__` |
+
+可从 `basic_agent_loop.core.events` 或插件实例属性（如 `loop.ON_REQUEST`）取得。
+
+## API
+
+```python
+async def run_graph(
+    self,
+    messages: List[BaseMessage],
+    thread_id: str,
+) -> List[BaseMessage]
+```
+
+以 `{"messages": messages}` 作为输入调用 `GraphPipeline.ainvoke`，返回跑完后的
+`messages` 列表。`thread_id` 交给 checkpointer 恢复/保存会话状态。
+`GraphPipeline` 抛出的异常（包括 `PipelineAborted`）原样向上传播。
+
+```python
+def register_node(
+    self,
+    event: str,
+    func: Function,
+    priority: int = 0,
+) -> Callable[[], None]
+```
+
+与 `miaoli_pipeline.GraphPipeline.register_node` 同签名，返回撤销函数。
+`event` 必须是 `GRAPH_EVENTS` 里的字符串，未知事件抛 `ValueError`。
+
+处理器签名与 miaoli-pipeline 一致：按函数签名按需注入 `state`、`context`、`thread_id`
+（声明哪个注入哪个，没声明的参数必须带默认值，否则 `register_node` 抛 `TypeError`），
+返回 `dict | Action | None`。当前 `GraphPipeline` 的 `context_schema` 为 `None`，
+所以注入的 `context` 是 `None`；状态只暴露 `messages` 通道。
+
+## 生命周期与清理
+
+- `onload` 先解析配置并构建/编译图，最后才 `provide` 服务，确保服务只在图就绪后对外可见；
+  0.8.0 起框架也会在加载失败时逆序执行 disposer 回滚 `provide`。
+- `unload` 只丢弃管线引用；图没有后台任务，宿主传入的 checkpointer 不由插件关闭。
+- `provide` 自动挂的 disposer 会在卸载时移除 `basic_agent_loop.loop`。
+
+## 测试
+
+```bash
+python -m pytest plugins/basic-agent-loop/tests
+```
+
+测试用 `PluginLoader(host_services={})` 做加载/卸载冒烟，并在前后清理
+`basic_agent_loop` 前缀的 `sys.modules` 条目。

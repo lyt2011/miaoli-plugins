@@ -14,6 +14,6 @@ class PipelineAborted(GraphBubbleUp):
 	
 	def __init__(self, reason: str = "", updates: Optional[Mapping[str, Any]] = None) -> None:
 		
-		self.reason = reason
-		self.updates: dict[str, Any] = dict(updates) if updates else {}
+		self.reason						= reason
+		self.updates: dict[str, Any]	= dict(updates) if updates else {}
 		super().__init__(reason)

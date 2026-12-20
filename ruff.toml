@@ -1,0 +1,46 @@
+# miaoli-plugins 的 ruff 配置：只做 lint，不做格式化。
+# 维护：style-checker；风格指南见 /root/workspace/MIAOLI_STYLE.md
+#
+# 为什么不用 ruff format：
+#	ruff format 会把 import 的 Tab 列对齐压成单空格，缩进也默认换成空格，
+#	和用户确认的「Tab 缩进 + Tab 列对齐 + 双引号」冲突。格式检查交给
+#	/root/workspace/miaoli-style/check.py。
+#
+# 为什么不开 I（isort）：
+#	用户要求的 import 顺序是 同包（相对导入）→ 自己项目 → 第三方 → 标准库，
+#	每块用 Tab 对齐；ruff 的 isort 默认顺序不同，且会把对齐改成单空格，所以禁用。
+#	引号也不开 Q：ruff 的 Q 规则查不到 f-string 内部的单引号字符串（实测），
+#	引号统一由自定义检查器 QTE001 检查。
+
+target-version = "py312"
+line-length = 120
+
+[lint]
+# 只启用不与用户风格冲突的规则。
+# 不选：I（isort）、Q（引号，自定义检查器管）、UP（现代类型写法，现有代码用 typing.Dict 等）、
+#	E501（行宽未约定）、W191/W293（Tab 缩进与块内带 Tab 的空行是现有风格）。
+select = [
+	"F",		# pyflakes：未使用导入/变量、未定义名字等
+	"B",		# flake8-bugbear
+	"N",		# pep8-naming
+	"ANN",		# 类型标注完整性（包源码）
+	"E4",		# import 相关（E402 等）
+	"E7",		# 语句风格（E701 等）
+	"E9",		# 语法错误
+	"W291",		# 非空行行尾多余空白（空行带 Tab 是 W293，已避开）
+	"W292",		# 文件末尾缺换行
+	"W605",		# 无效转义
+]
+ignore = [
+	"ANN401",	# 允许 Any：框架边界与泛型签名里大量使用
+]
+
+[lint.per-file-ignores]
+# 测试辅助函数不强制类型标注（py.typed 只约束包源码）
+"**/tests/**" = ["ANN"]
+# 插件目录名按仓库约定用连字符（目录式插件），不是 Python 包名问题
+"plugins/**" = ["N999"]
+# langgraph 通道 API 要求属性名是 ValueType / UpdateType
+"basic/miaoli-graph-channel/miaoli_graph_channel/section_patch.py" = ["N802"]
+# EntryPointNotFound 是已公开的异常名，改名会破坏 API
+"basic/miaoli-plugin/miaoli_plugin/errors/entry_point_not_found.py" = ["N818"]

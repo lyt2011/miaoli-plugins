@@ -37,6 +37,7 @@ missing_data: Dict[str, Tuple[str, ...]] = {
 	"entry":		("entry",),
 	"metadata":		("metadata",),
 	"dependence":	("dependence",),
+	"service":		("service",),
 	"name":			("metadata", "name"),
 	"version":		("metadata", "version"),
 	
@@ -54,4 +55,5 @@ def build_manifest(entry: Any) -> Dict[str, Any]:
 		"entry":		entry,
 		"metadata":		{"name": "demo", "version": "0.1.0"},
 		"dependence":	{"pip": [], "mpm": []},
+		"service":		{"require": [], "provide": []},
 	}

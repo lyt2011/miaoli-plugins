@@ -1,11 +1,11 @@
 from .cases.manifest_cases	import build_manifest, invalid_data, missing_data, type_data, valid_data
 
-from miaoli_plugin.models	import PluginManifest
+from miaoli_plugin.models	import PluginManifest, PluginService
+
+from pydantic	import ValidationError
 
 import copy
 import pytest
-
-from pydantic	import ValidationError
 
 
 def test_callable() -> None:
@@ -25,7 +25,7 @@ def test_invalid_entry() -> None:
 	
 	"""测试非法 entry 一律被拒绝"""
 	
-	for name, entry in invalid_data.items():
+	for entry in invalid_data.values():
 		with pytest.raises(ValidationError):
 			PluginManifest.model_validate(build_manifest(entry))
 
@@ -59,7 +59,7 @@ def test_missing_field() -> None:
 	
 	"""测试必填字段缺失时被拒绝"""
 	
-	for name, path in missing_data.items():
+	for path in missing_data.values():
 		
 		data = build_manifest("main:P")
 		
@@ -104,6 +104,57 @@ def test_metadata_optional() -> None:
 	
 	assert manifest.metadata.author is None
 	assert manifest.metadata.description is None
+
+def test_service_default() -> None:
+	
+	"""测试 service 给空表时 require 与 provide 都是空集合"""
+	
+	data = build_manifest("main:P")
+	data["service"] = {}
+	
+	manifest = PluginManifest.model_validate(data)
+	
+	assert isinstance(manifest.service, PluginService)
+	assert manifest.service.require == set()
+	assert manifest.service.provide == set()
+
+def test_service_parsed_and_dedup() -> None:
+	
+	"""测试 service 的 require 与 provide 被解析成去重集合"""
+	
+	data = build_manifest("main:P")
+	data["service"] = {"require": ["host.notify", "host.notify"], "provide": ["demo.svc"]}
+	
+	manifest = PluginManifest.model_validate(data)
+	
+	assert manifest.service.require == {"host.notify"}
+	assert manifest.service.provide == {"demo.svc"}
+
+def test_service_overlap_rejected() -> None:
+	
+	"""测试 require 与 provide 有同名服务时被拒绝"""
+	
+	data = build_manifest("main:P")
+	data["service"] = {"require": ["demo.svc"], "provide": ["demo.svc"]}
+	
+	with pytest.raises(ValidationError) as info:
+		PluginManifest.model_validate(data)
+	
+	assert "不能有同名服务" in str(info.value)
+
+def test_service_empty_name_rejected() -> None:
+	
+	"""测试空服务名被拒绝"""
+	
+	for key in ("require", "provide"):
+		
+		data = build_manifest("main:P")
+		data["service"] = {key: [""]}
+		
+		with pytest.raises(ValidationError) as info:
+			PluginManifest.model_validate(data)
+		
+		assert "不能包含空服务名" in str(info.value), key
 
 def test_entry_preserved() -> None:
 	

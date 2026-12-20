@@ -1,9 +1,7 @@
-from abc	import ABC
-
 from typing	import Optional
 
 
-class BaseNodeAction(ABC):
+class BaseNodeAction:
 	
 	"""节点 action 基类：所有 action 都能携带一份增量"""
 	

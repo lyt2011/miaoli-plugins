@@ -1,0 +1,25 @@
+"""循环事件字符串常量。
+
+事件名与 miaoli_bot 的 consts/graph_events.py 保持一致；
+GRAPH_EVENTS 的顺序即图里节点的声明顺序，第一个事件是 START 的落点。
+"""
+
+ON_AGENT_START		= "__on_agent_start__"
+ON_TURN_START		= "__on_turn_start__"
+ON_BEFORE_REQUEST	= "__on_before_request__"
+ON_REQUEST			= "__on_request__"
+ON_AFTER_REQUEST	= "__on_after_request__"
+ON_TOOL_CALLING		= "__on_tool_calling__"
+ON_TURN_END			= "__on_turn_end__"
+ON_AGENT_END		= "__on_agent_end__"
+
+GRAPH_EVENTS = [
+	ON_AGENT_START,
+	ON_TURN_START,
+	ON_BEFORE_REQUEST,
+	ON_REQUEST,
+	ON_AFTER_REQUEST,
+	ON_TOOL_CALLING,
+	ON_TURN_END,
+	ON_AGENT_END,
+]

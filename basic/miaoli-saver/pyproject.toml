@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "miaoli-saver"
-version = "0.1.3"
+version = "0.1.4"
 description = "喵璃的检查点适配器：给 langgraph 的 checkpointer 套一层统一的 connect / close 接口"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -28,7 +28,7 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/lyt2011/miaoli_bot"
+Homepage = "https://github.com/lyt2011/miaoli-plugins"
 
 [tool.setuptools]
 license-files = ["LICENSE"]

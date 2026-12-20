@@ -1,5 +1,5 @@
 from .collection		import Collection
-from .failure		import Failure
+from .failure			import Failure
 from .plugin_context	import PluginContext
 
 

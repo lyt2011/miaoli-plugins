@@ -1,6 +1,6 @@
-import pytest
-
 from miaoli_pipeline.runtimes	import Handler, resolve_injected
+
+import pytest
 
 
 def test_handler() -> None:

@@ -1,5 +1,6 @@
 from .plugin_metadata	import PluginMetadata
 from .plugin_dependence	import PluginDependence
+from .plugin_service	import PluginService
 
 from pydantic	import BaseModel, Field, model_validator
 
@@ -9,8 +10,8 @@ import re
 
 
 ENTRY_POINT_PATTERN = re.compile(
-    r'(?P<module>\w+(?:\.\w+)*)\s*'
-    r'(?::\s*(?P<attr>\w+))?\s*$'
+	r"(?P<module>\w+(?:\.\w+)*)\s*"
+	r"(?::\s*(?P<attr>\w+))?\s*$"
 )
 
 
@@ -21,6 +22,7 @@ class PluginManifest(BaseModel):
 	entry		: str				= Field(..., description="插件入口点")
 	metadata	: PluginMetadata	= Field(..., description="插件元数据")
 	dependence	: PluginDependence	= Field(..., description="插件依赖 包括 pip 与 mpm")
+	service		: PluginService		= Field(..., description="插件服务声明 包括 require 与 provide")
 	
 	@property
 	def module(self) -> str:

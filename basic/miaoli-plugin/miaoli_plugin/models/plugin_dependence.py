@@ -1,5 +1,6 @@
 from pydantic	import BaseModel, Field
-from typing		import Set
+
+from typing	import Set
 
 
 class PluginDependence(BaseModel):

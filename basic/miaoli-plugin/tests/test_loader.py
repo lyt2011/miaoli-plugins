@@ -1,11 +1,17 @@
 from .cases.loader_cases	import make_plugins, write_plugin
 
-from miaoli_plugin		import BasePlugin, PluginLoader
-from miaoli_plugin.errors	import PluginSameNameError
+from miaoli_plugin			import BasePlugin, PluginLoader
+from miaoli_plugin.errors	import (
+	DependenceCircularError,
+	DependenceMissingError,
+	EntryPointNotFound,
+	PluginSameNameError,
+	ServiceSameNameError,
+)
 from miaoli_plugin.runtimes	import Failure, PluginContext
 
 from pathlib	import Path
-from typing	import Iterator, List
+from typing		import Iterator, List
 
 import asyncio
 import logging
@@ -36,7 +42,12 @@ def clean_sys_modules() -> Iterator[None]:
 	
 	"""每个用例前后都清掉测试插件的 sys.modules 残留"""
 	
-	names = ("plain", "onload_bad", "unload_bad", "no_entry", "dep_a", "dep_b", "dep_c", "dupe")
+	names = (
+		"plain", "onload_bad", "unload_bad", "no_entry", "dep_a", "dep_b", "dep_c", "dupe",
+		"svc_a", "svc_b", "svc_c", "host_req", "leak", "cleanup", "cleanup_bad",
+		"unload_a", "unload_b", "residual", "mpm_only", "init_entry", "prefixed", "no_mod",
+		"no_init", "cancelled", "pkgplug",
+	)
 	clear_modules(*names)
 	yield
 	clear_modules(*names)
@@ -128,6 +139,7 @@ def test_load_failure_does_not_raise(tmp_path: Path) -> None:
 	assert len(failures) == 1
 	assert isinstance(failures[0], Failure)
 	assert failures[0].name == "onload_bad"
+	assert failures[0].reason == "插件加载失败"
 	assert isinstance(failures[0].exception, RuntimeError)
 
 def test_load_failure_removes_modules(tmp_path: Path) -> None:
@@ -156,37 +168,42 @@ def test_load_failure_keeps_other_plugins(tmp_path: Path) -> None:
 
 def test_prepare_failure_removes_modules(tmp_path: Path) -> None:
 	
-	"""测试入口类不存在时 该插件的 sys.modules 残留被清掉"""
+	"""测试入口类不存在时 记 EntryPointNotFound 且 sys.modules 残留被清掉"""
 	
 	root	= write_plugin(
 		tmp_path, "no_entry", entry="main:Nope",
 		entry_body="class Other: pass\n")
 	loader	= PluginLoader(host_services={})
 	
-	run(loader.load_all(make_plugins(root)))
+	failures = run(loader.load_all(make_plugins(root)))
 	
 	assert loader.instances == {}
 	assert module_names("no_entry") == []
+	assert len(failures) == 1
+	assert isinstance(failures[0].exception, EntryPointNotFound)
+	assert failures[0].exception.name == "no_entry"
+	assert failures[0].exception.entry == "main:Nope"
 
 def test_topological_order(tmp_path: Path) -> None:
 	
-	"""测试依赖在前的加载顺序 与传入顺序无关"""
+	"""测试按服务提供与需求排序 提供者在先 与传入顺序无关"""
 	
-	root_a	= write_plugin(tmp_path, "dep_a", mpm=("dep_b",))
-	root_b	= write_plugin(tmp_path, "dep_b")
+	root_a	= write_plugin(tmp_path, "dep_a", require=("dep_b.svc",))
+	root_b	= write_plugin(tmp_path, "dep_b", provide=("dep_b.svc",))
 	loader	= PluginLoader(host_services={})
 	
-	# 故意先传依赖方
+	# 故意先传需求方
 	run(loader.load_all(make_plugins(root_a, root_b)))
 	
 	assert [type(i).__module__ for i in loader.instances.values()] == ["dep_b.main", "dep_a.main"]
 
 def test_fast_fail_direct(tmp_path: Path) -> None:
 	
-	"""测试直接依赖加载失败时 依赖方被 fast-fail 且两者都进 failures"""
+	"""测试所需服务的提供者加载失败时 需求方被 fast-fail 且两者都进 failures"""
 	
-	root_a	= write_plugin(tmp_path, "dep_a", mpm=("dep_b",))
-	root_b	= write_plugin(tmp_path, "dep_b", onload="raise RuntimeError('onload boom')")
+	root_a	= write_plugin(tmp_path, "dep_a", require=("dep_b.svc",))
+	root_b	= write_plugin(tmp_path, "dep_b", provide=("dep_b.svc",),
+		onload="raise RuntimeError('onload boom')")
 	loader	= PluginLoader(host_services={})
 	
 	failures = run(loader.load_all(make_plugins(root_a, root_b)))
@@ -198,11 +215,12 @@ def test_fast_fail_direct(tmp_path: Path) -> None:
 
 def test_fast_fail_chain(tmp_path: Path) -> None:
 	
-	"""测试失败沿依赖链传递 dep_c -> dep_a -> dep_b"""
+	"""测试失败沿服务依赖链传递 dep_c -> dep_a -> dep_b"""
 	
-	root_c	= write_plugin(tmp_path, "dep_c", mpm=("dep_a",))
-	root_a	= write_plugin(tmp_path, "dep_a", mpm=("dep_b",))
-	root_b	= write_plugin(tmp_path, "dep_b", onload="raise RuntimeError('onload boom')")
+	root_c	= write_plugin(tmp_path, "dep_c", require=("dep_a.svc",))
+	root_a	= write_plugin(tmp_path, "dep_a", require=("dep_b.svc",), provide=("dep_a.svc",))
+	root_b	= write_plugin(tmp_path, "dep_b", provide=("dep_b.svc",),
+		onload="raise RuntimeError('onload boom')")
 	loader	= PluginLoader(host_services={})
 	
 	failures = run(loader.load_all(make_plugins(root_c, root_a, root_b)))
@@ -210,26 +228,27 @@ def test_fast_fail_chain(tmp_path: Path) -> None:
 	assert sorted(failure.name for failure in failures) == ["dep_a", "dep_b", "dep_c"]
 	assert loader.instances == {}
 
-def test_fast_fail_reason_mentions_dependence(tmp_path: Path) -> None:
+def test_fast_fail_reason_mentions_service(tmp_path: Path) -> None:
 	
-	"""测试 fast-fail 的 Failure 记录里带着是哪个依赖炸了"""
+	"""测试 fast-fail 的 Failure 记录里带着不可用的服务名"""
 	
-	root_a	= write_plugin(tmp_path, "dep_a", mpm=("dep_b",))
-	root_b	= write_plugin(tmp_path, "dep_b", onload="raise RuntimeError('onload boom')")
+	root_a	= write_plugin(tmp_path, "dep_a", require=("dep_b.svc",))
+	root_b	= write_plugin(tmp_path, "dep_b", provide=("dep_b.svc",),
+		onload="raise RuntimeError('onload boom')")
 	loader	= PluginLoader(host_services={})
 	
 	failures = run(loader.load_all(make_plugins(root_a, root_b)))
 	
 	fast_fail = next(failure for failure in failures if failure.name == "dep_a")
-	assert "dep_b" in fast_fail.reason
+	assert fast_fail.reason == "插件所需服务不可用: ['dep_b.svc']"
 	assert fast_fail.exception is None
 
-def test_no_fast_fail_when_dependence_ok(tmp_path: Path) -> None:
+def test_no_fast_fail_when_service_ok(tmp_path: Path) -> None:
 	
-	"""测试依赖正常时 不应误触发 fast-fail"""
+	"""测试服务正常时 不应误触发 fast-fail"""
 	
-	root_a	= write_plugin(tmp_path, "dep_a", mpm=("dep_b",))
-	root_b	= write_plugin(tmp_path, "dep_b")
+	root_a	= write_plugin(tmp_path, "dep_a", require=("dep_b.svc",))
+	root_b	= write_plugin(tmp_path, "dep_b", provide=("dep_b.svc",))
 	loader	= PluginLoader(host_services={})
 	
 	failures = run(loader.load_all(make_plugins(root_a, root_b)))
@@ -397,7 +416,412 @@ def test_unload_error_still_unregisters(tmp_path: Path) -> None:
 	assert module_names("unload_bad") == []
 	assert len(failures) == 1
 	assert failures[0].name == "unload_bad"
+	assert failures[0].reason == "插件卸载失败"
 	assert failures[0].exception is not None
+
+
+def test_missing_service_raises(tmp_path: Path) -> None:
+	
+	"""测试需求的服务没人提供时 收集期抛 DependenceMissingError"""
+	
+	root	= write_plugin(tmp_path, "svc_a", require=("ghost.svc",))
+	loader	= PluginLoader(host_services={})
+	
+	with pytest.raises(DependenceMissingError) as info:
+		run(loader.load_all(make_plugins(root)))
+	
+	assert info.value.missing == {"svc_a": {"ghost.svc"}}
+	assert loader.instances == {}
+
+def test_duplicate_provide_raises(tmp_path: Path) -> None:
+	
+	"""测试同一批两个插件提供同名服务 收集期抛 ServiceSameNameError"""
+	
+	root_a	= write_plugin(tmp_path, "svc_a", provide=("shared.svc",))
+	root_b	= write_plugin(tmp_path, "svc_b", provide=("shared.svc",))
+	loader	= PluginLoader(host_services={})
+	
+	with pytest.raises(ServiceSameNameError) as info:
+		run(loader.load_all(make_plugins(root_a, root_b)))
+	
+	assert info.value.name == "shared.svc"
+	assert info.value.source == "plugin"
+	assert loader.instances == {}
+
+def test_service_cycle_raises(tmp_path: Path) -> None:
+	
+	"""测试服务互相需求成环 收集期抛 DependenceCircularError"""
+	
+	root_a	= write_plugin(tmp_path, "svc_a", require=("svc_b.svc",), provide=("svc_a.svc",))
+	root_b	= write_plugin(tmp_path, "svc_b", require=("svc_a.svc",), provide=("svc_b.svc",))
+	loader	= PluginLoader(host_services={})
+	
+	with pytest.raises(DependenceCircularError) as info:
+		run(loader.load_all(make_plugins(root_a, root_b)))
+	
+	assert info.value.remaining == {"svc_a": {"svc_b.svc"}, "svc_b": {"svc_a.svc"}}
+
+def test_provide_host_service_conflict(tmp_path: Path) -> None:
+	
+	"""测试声明提供的服务撞宿主服务 source 为 host"""
+	
+	root	= write_plugin(tmp_path, "svc_a", provide=("host.notify",))
+	loader	= PluginLoader(host_services={"host.notify": "NOTIFIER"})
+	
+	with pytest.raises(ServiceSameNameError) as info:
+		run(loader.load_all(make_plugins(root)))
+	
+	assert info.value.source == "host"
+
+def test_provide_loaded_service_conflict(tmp_path: Path) -> None:
+	
+	"""测试声明提供的服务撞已加载插件提供的服务 source 为 plugin"""
+	
+	root_a	= write_plugin(tmp_path, "svc_a", provide=("svc_a.svc",),
+		onload="self.context.provide(\"svc_a.svc\", 1)")
+	root_b	= write_plugin(tmp_path, "svc_b", provide=("svc_a.svc",))
+	loader	= PluginLoader(host_services={})
+	
+	run(loader.load_all(make_plugins(root_a)))
+	
+	with pytest.raises(ServiceSameNameError) as info:
+		run(loader.load_all(make_plugins(root_b)))
+	
+	assert info.value.source == "plugin"
+
+def test_declared_host_service_ok(tmp_path: Path) -> None:
+	
+	"""测试声明需要宿主服务且宿主已提供时可以正常加载"""
+	
+	root	= write_plugin(tmp_path, "host_req", require=("host.notify",))
+	loader	= PluginLoader(host_services={"host.notify": "NOTIFIER"})
+	
+	assert run(loader.load_all(make_plugins(root))) == []
+	assert "host_req" in loader.instances
+
+def test_declared_host_service_missing_raises(tmp_path: Path) -> None:
+	
+	"""测试声明需要宿主服务但宿主没提供 收集期抛 DependenceMissingError"""
+	
+	root	= write_plugin(tmp_path, "host_req", require=("host.notify",))
+	loader	= PluginLoader(host_services={})
+	
+	with pytest.raises(DependenceMissingError) as info:
+		run(loader.load_all(make_plugins(root)))
+	
+	assert info.value.missing == {"host_req": {"host.notify"}}
+
+def test_incremental_require_loaded_service(tmp_path: Path) -> None:
+	
+	"""测试增量加载时 已加载插件提供的服务可以直接满足需求"""
+	
+	root_a	= write_plugin(tmp_path, "svc_a", provide=("svc_a.svc",),
+		onload="self.context.provide(\"svc_a.svc\", 42)")
+	root_b	= write_plugin(tmp_path, "svc_b", require=("svc_a.svc",),
+		onload="self.got = self.context.require(\"svc_a.svc\", check=True)")
+	loader	= PluginLoader(host_services={})
+	
+	assert run(loader.load_all(make_plugins(root_a))) == []
+	assert run(loader.load_all(make_plugins(root_b))) == []
+	assert loader.instances["svc_b"].got == 42
+
+def test_incremental_reload_with_provided_service(tmp_path: Path) -> None:
+	
+	"""测试增量重复加载带 provide 的插件 不应误报服务重名"""
+	
+	root	= write_plugin(tmp_path, "svc_a", provide=("svc_a.svc",),
+		onload="self.context.provide(\"svc_a.svc\", 1)")
+	loader	= PluginLoader(host_services={})
+	
+	run(loader.load_all(make_plugins(root)))
+	
+	failures = run(loader.load_all(make_plugins(root)))
+	
+	assert failures == []
+	assert len(loader._instances) == 1
+	assert loader._services == {"svc_a.svc": 1}
+
+def test_mpm_ignored_for_order(tmp_path: Path) -> None:
+	
+	"""测试 dependence.mpm 不再参与加载排序 也不会因缺失报错"""
+	
+	root	= write_plugin(tmp_path, "mpm_only", mpm=("ghost",))
+	loader	= PluginLoader(host_services={})
+	
+	failures = run(loader.load_all(make_plugins(root)))
+	
+	assert failures == []
+	assert "mpm_only" in loader.instances
+
+def test_plugin_service_shared(tmp_path: Path) -> None:
+	
+	"""测试插件间通过 provide 与 require 共享服务"""
+	
+	root_a	= write_plugin(tmp_path, "svc_a", provide=("svc_a.svc",),
+		onload="self.context.provide(\"svc_a.svc\", 42)")
+	root_b	= write_plugin(tmp_path, "svc_b", require=("svc_a.svc",),
+		onload="self.got = self.context.require(\"svc_a.svc\", check=True)")
+	loader	= PluginLoader(host_services={})
+	
+	assert run(loader.load_all(make_plugins(root_b, root_a))) == []
+	assert loader.instances["svc_b"].got == 42
+
+def test_unload_clears_plugin_services(tmp_path: Path) -> None:
+	
+	"""测试 unload_all 后插件提供的服务被清空"""
+	
+	root	= write_plugin(tmp_path, "svc_a", provide=("svc_a.svc",),
+		onload="self.context.provide(\"svc_a.svc\", 1)")
+	loader	= PluginLoader(host_services={})
+	
+	run(loader.load_all(make_plugins(root)))
+	assert loader._services == {"svc_a.svc": 1}
+	
+	run(loader.unload_all())
+	assert loader._services == {}
+
+def test_failed_load_cleans_provided_service(tmp_path: Path) -> None:
+	
+	"""测试插件 provide 后 onload 失败 服务会被 disposer 清理不再残留"""
+	
+	body = (
+		"from miaoli_plugin import BasePlugin\n"
+		"\n"
+		"\n"
+		"class P(BasePlugin):\n"
+		"\n"
+		"\tasync def onload(self) -> None:\n"
+		"\t\tself.context.provide(\"leak.svc\", 1)\n"
+		"\t\traise RuntimeError(\"boom\")\n"
+		"\n"
+		"\tasync def unload(self) -> None:\n"
+		"\t\tpass\n"
+	)
+	root	= write_plugin(tmp_path, "leak", provide=("leak.svc",), entry_body=body)
+	loader	= PluginLoader(host_services={})
+	
+	failures = run(loader.load_all(make_plugins(root)))
+	
+	assert len(failures) == 1
+	assert isinstance(failures[0].exception, RuntimeError)
+	assert loader._services == {}
+	assert loader.instances == {}
+
+def test_failed_load_runs_disposer(tmp_path: Path) -> None:
+	
+	"""测试加载失败时注册的 disposer 会被执行"""
+	
+	body = (
+		"from miaoli_plugin import BasePlugin\n"
+		"\n"
+		"\n"
+		"class P(BasePlugin):\n"
+		"\n"
+		"\tasync def onload(self) -> None:\n"
+		"\t\tlog = self.context.require(\"host.log\", check=True)\n"
+		"\t\tself.context.add_disposer(lambda: log.append(\"cleaned\"))\n"
+		"\t\traise RuntimeError(\"boom\")\n"
+		"\n"
+		"\tasync def unload(self) -> None:\n"
+		"\t\tpass\n"
+	)
+	log		= []
+	root	= write_plugin(tmp_path, "cleanup", entry_body=body)
+	loader	= PluginLoader(host_services={"host.log": log})
+	
+	failures = run(loader.load_all(make_plugins(root)))
+	
+	assert len(failures) == 1
+	assert log == ["cleaned"]
+
+def test_failed_load_cleanup_error_does_not_mask(tmp_path: Path) -> None:
+	
+	"""测试清理时 disposer 报错不掩盖原始加载异常 且后续 disposer 照样执行"""
+	
+	body = (
+		"from miaoli_plugin import BasePlugin\n"
+		"\n"
+		"\n"
+		"class P(BasePlugin):\n"
+		"\n"
+		"\tasync def onload(self) -> None:\n"
+		"\t\tself.context.provide(\"cleanup_bad.svc\", 1)\n"
+		"\n"
+		"\t\tdef bad() -> None:\n"
+		"\t\t\traise ValueError(\"cleanup boom\")\n"
+		"\n"
+		"\t\tself.context.add_disposer(bad)\n"
+		"\t\traise RuntimeError(\"boom\")\n"
+		"\n"
+		"\tasync def unload(self) -> None:\n"
+		"\t\tpass\n"
+	)
+	root	= write_plugin(tmp_path, "cleanup_bad", provide=("cleanup_bad.svc",), entry_body=body)
+	loader	= PluginLoader(host_services={})
+	
+	failures = run(loader.load_all(make_plugins(root)))
+	
+	assert len(failures) == 1
+	assert isinstance(failures[0].exception, RuntimeError)
+	assert loader._services == {}
+
+def test_unload_continues_after_failure(tmp_path: Path) -> None:
+	
+	"""测试单个插件卸载失败后继续卸载下一个"""
+	
+	log		= []
+	root_a	= write_plugin(tmp_path, "unload_a",
+		unload="self.context.require(\"host.log\", check=True).append(\"a\")")
+	root_b	= write_plugin(tmp_path, "unload_b", unload="raise RuntimeError(\"unload boom\")")
+	loader	= PluginLoader(host_services={"host.log": log})
+	
+	run(loader.load_all(make_plugins(root_a, root_b)))
+	failures = run(loader.unload_all())
+	
+	assert [failure.name for failure in failures] == ["unload_b"]
+	assert log == ["a"]
+	assert loader.instances == {}
+
+def test_unload_residual_service_warns(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+	
+	"""测试卸载后插件服务表仍有残留时只打 warning 不计入 Failure"""
+	
+	body = (
+		"from miaoli_plugin import BasePlugin\n"
+		"\n"
+		"\n"
+		"class P(BasePlugin):\n"
+		"\n"
+		"\tasync def onload(self) -> None:\n"
+		"\t\tself.context._services[\"manual.svc\"] = 1\n"
+		"\n"
+		"\tasync def unload(self) -> None:\n"
+		"\t\tpass\n"
+	)
+	root	= write_plugin(tmp_path, "residual", entry_body=body)
+	loader	= PluginLoader(host_services={})
+	
+	run(loader.load_all(make_plugins(root)))
+	
+	with caplog.at_level(logging.WARNING, logger="miaoli_plugin.loader"):
+		failures = run(loader.unload_all())
+	
+	assert failures == []
+	assert "服务注册表残留" in caplog.text
+	assert loader._services == {}
+
+def test_entry_in_init(tmp_path: Path) -> None:
+	
+	"""测试 entry 指向插件名本身时 入口类在 __init__.py 里"""
+	
+	init = (
+		"from miaoli_plugin import BasePlugin\n"
+		"\n"
+		"\n"
+		"class P(BasePlugin):\n"
+		"\n"
+		"\tasync def onload(self) -> None:\n"
+		"\t\tpass\n"
+		"\n"
+		"\tasync def unload(self) -> None:\n"
+		"\t\tpass\n"
+	)
+	root	= write_plugin(tmp_path, "init_entry", entry="init_entry:P", init=init, entry_body="")
+	loader	= PluginLoader(host_services={})
+	
+	assert run(loader.load_all(make_plugins(root))) == []
+	assert "init_entry" in loader.instances
+
+def test_entry_prefixed_module(tmp_path: Path) -> None:
+	
+	"""测试 entry 已带插件名前缀时 原样使用不重复补前缀"""
+	
+	root	= write_plugin(tmp_path, "prefixed", entry="prefixed.sub:P")
+	
+	(root / "sub.py").write_text((root / "main.py").read_text(encoding="utf-8"), encoding="utf-8")
+	
+	loader = PluginLoader(host_services={})
+	
+	assert run(loader.load_all(make_plugins(root))) == []
+	assert "prefixed" in loader.instances
+
+def test_entry_relative_package(tmp_path: Path) -> None:
+	
+	"""测试 entry 的相对模块路径自动补插件名前缀"""
+	
+	root	= write_plugin(tmp_path, "pkgplug", entry="core.loop:P")
+	sub		= root / "core"
+	sub.mkdir()
+	(sub / "__init__.py").write_text("", encoding="utf-8")
+	(sub / "loop.py").write_text((root / "main.py").read_text(encoding="utf-8"), encoding="utf-8")
+	
+	loader = PluginLoader(host_services={})
+	
+	assert run(loader.load_all(make_plugins(root))) == []
+	assert "pkgplug" in loader.instances
+
+def test_missing_init_file(tmp_path: Path) -> None:
+	
+	"""测试插件目录缺 __init__.py 时记 FileNotFoundError"""
+	
+	root	= write_plugin(tmp_path, "no_init")
+	(root / "__init__.py").unlink()
+	loader	= PluginLoader(host_services={})
+	
+	failures = run(loader.load_all(make_plugins(root)))
+	
+	assert len(failures) == 1
+	assert isinstance(failures[0].exception, FileNotFoundError)
+
+def test_missing_entry_module(tmp_path: Path) -> None:
+	
+	"""测试入口模块不存在时记 ModuleNotFoundError"""
+	
+	root	= write_plugin(tmp_path, "no_mod", entry="nope:P")
+	loader	= PluginLoader(host_services={})
+	
+	failures = run(loader.load_all(make_plugins(root)))
+	
+	assert len(failures) == 1
+	assert isinstance(failures[0].exception, ModuleNotFoundError)
+
+def test_cancelled_error_propagates(tmp_path: Path) -> None:
+	
+	"""测试 CancelledError 等 BaseException 直接穿出不转成 Failure"""
+	
+	body = (
+		"from miaoli_plugin import BasePlugin\n"
+		"\n"
+		"import asyncio\n"
+		"\n"
+		"\n"
+		"class P(BasePlugin):\n"
+		"\n"
+		"\tasync def onload(self) -> None:\n"
+		"\t\traise asyncio.CancelledError()\n"
+		"\n"
+		"\tasync def unload(self) -> None:\n"
+		"\t\tpass\n"
+	)
+	root	= write_plugin(tmp_path, "cancelled", entry_body=body)
+	loader	= PluginLoader(host_services={})
+	
+	with pytest.raises(asyncio.CancelledError):
+		run(loader.load_all(make_plugins(root)))
+
+def test_add_disposer_returns_revoker() -> None:
+	
+	"""测试 add_disposer 返回的撤销器可以提前移除 disposer"""
+	
+	instance	= _bare_plugin()
+	log: List[str]	= []
+	
+	undo = instance.context.add_disposer(lambda: log.append("x"))
+	undo()
+	
+	run(instance.__unload__())
+	
+	assert log == []
 
 
 def _bare_plugin() -> BasePlugin:

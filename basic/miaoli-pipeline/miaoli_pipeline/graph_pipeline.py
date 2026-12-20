@@ -1,3 +1,8 @@
+from .runtimes	import Handler, resolve_injected
+from .errors	import PipelineAborted
+from .actions	import Continue, Goto, Abort, BaseNodeAction, Overwrite
+from .utils		import merge_into_state, merge_into_updates
+
 from langgraph.types			import Command
 from langgraph.runtime			import Runtime
 from langgraph.errors			import GraphBubbleUp
@@ -7,11 +12,6 @@ from langgraph.checkpoint.base	import BaseCheckpointSaver
 from langgraph.typing			import StateT, ContextT, InputT, OutputT
 
 from langchain_core.runnables	import RunnableConfig
-
-from .runtimes	import Handler, resolve_injected
-from .errors	import PipelineAborted
-from .actions	import Continue, Goto, Abort, BaseNodeAction, Overwrite
-from .utils		import merge_into_state, merge_into_updates
 
 from typing	import Callable, Awaitable, Dict, List, Any, Generic, Optional, Sequence, Union
 
@@ -59,8 +59,8 @@ class GraphPipeline(Generic[StateT, ContextT, InputT, OutputT]):
 		output_schema	: Optional[type[OutputT]]	= None,
 	) -> None:
 		
-		self.handlers: List[Handler] = []
-		self._wired: bool = False
+		self.handlers: List[Handler]	= []
+		self._wired: bool				= False
 		
 		self._graph: StateGraph_ = StateGraph(
 			state_schema,

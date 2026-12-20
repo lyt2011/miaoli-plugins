@@ -1,13 +1,13 @@
 from pathlib	import Path
-from typing	import Any, Dict, Iterable, Tuple
+from typing		import Any, Dict, Iterable, Tuple
 
 
 # 插件模板 名字 -> (onload 体, unload 体, __init__.py 内容, mpm 依赖)
 plugin_data: Dict[str, Tuple[str, str, str, Tuple[str, ...]]] = {
 	
 	"plain":		("pass", "pass", "", ()),
-	"onload_bad":	("raise RuntimeError('onload boom')", "pass", "", ()),
-	"unload_bad":	("pass", "raise RuntimeError('unload boom')", "", ()),
+	"onload_bad":	("raise RuntimeError(\"onload boom\")", "pass", "", ()),
+	"unload_bad":	("pass", "raise RuntimeError(\"unload boom\")", "", ()),
 	"no_entry":		("pass", "pass", "", ()),
 	
 }
@@ -20,6 +20,8 @@ def write_plugin(
 	unload		: str = "pass",
 	init		: str = "",
 	mpm			: Iterable[str] = (),
+	require		: Iterable[str] = (),
+	provide		: Iterable[str] = (),
 	entry		: str = "main:P",
 	entry_body	: str | None = None,
 ) -> Path:
@@ -29,16 +31,21 @@ def write_plugin(
 	plugin_root = Path(root) / name
 	plugin_root.mkdir(parents=True, exist_ok=True)
 	
-	deps = ", ".join(f'"{dep}"' for dep in mpm)
+	mpm_list		= ", ".join(f"\"{dep}\"" for dep in mpm)
+	require_list	= ", ".join(f"\"{service}\"" for service in require)
+	provide_list	= ", ".join(f"\"{service}\"" for service in provide)
 	
 	(plugin_root / "manifest.toml").write_text(
-		f'entry = "{entry}"\n'
-		f'[metadata]\n'
-		f'name = "{name}"\n'
-		f'version = "0.1.0"\n'
-		f'[dependence]\n'
-		f'pip = []\n'
-		f'mpm = [{deps}]\n',
+		f"entry = \"{entry}\"\n"
+		f"[metadata]\n"
+		f"name = \"{name}\"\n"
+		f"version = \"0.1.0\"\n"
+		f"[dependence]\n"
+		f"pip = []\n"
+		f"mpm = [{mpm_list}]\n"
+		f"[service]\n"
+		f"require = [{require_list}]\n"
+		f"provide = [{provide_list}]\n",
 		encoding="utf-8",
 	)
 	
@@ -51,10 +58,10 @@ def write_plugin(
 			"\n"
 			"class P(BasePlugin):\n"
 			"\n"
-			f"\tasync def onload(self) -> None:\n"
+			"\tasync def onload(self) -> None:\n"
 			f"\t\t{onload}\n"
 			"\n"
-			f"\tasync def unload(self) -> None:\n"
+			"\tasync def unload(self) -> None:\n"
 			f"\t\t{unload}\n"
 		)
 	

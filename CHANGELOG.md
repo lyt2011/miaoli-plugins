@@ -7,31 +7,32 @@
 
 > **提交前**：重写本文件的「当前版本」一节，把这次改动写进去。
 
-## v1.9.0 - 2026-12-20
+## v1.9.1 - 2026-12-20
 
-`miaoli-pipeline` 0.1.3：处理器改为按函数签名按需注入 `state` / `context` / `thread_id`（不再传 `runtime`），`Abort(updates=...)` 保留增量，`Overwrite` 改为包内自维护，依赖加版本上限，测试补到 42 项。
+`miaoli-graph-channel` 0.2.1 与 `miaoli-saver` 0.1.3：前者修空增量与相等性语义并补 43 项测试，后者补测试并修资源所有权与失败清理。
 
 ### Changed
 
-- **`miaoli-pipeline` 处理器签名注入（破坏性）**
-  处理器不再接收 `runtime` 参数，改为按函数签名按需注入 `state` / `context` / `thread_id`（按关键字传，未声明的参数不传；其余参数必须有默认值，否则 `register_node` 抛 `TypeError`；`state` / `context` / `thread_id` 不能是位置专用参数；`*args` / `**kwargs` 不参与注入）。`Function` 类型别名改为 `Callable[..., Awaitable[ActionResult]]`。新增 `runtimes/handler.py` 的 `resolve_injected()` 与 `Handler.injected`。
-- **`Abort(updates=...)` 保留增量**
-  `Abort` 携带的增量会与同一事件里前面处理器已累积的增量合并（含 reducer 与 `Overwrite`），随 `PipelineAborted.updates` 以通道格式交给调用方；不会自动写入检查点，可用 `aupdate_state` 应用。`Abort` docstring 修正为 `PipelineAborted`。
-- **`Overwrite` 改为包内自维护**
-  新增 `actions/overwrite.py`（dataclass，`value` 字段，替换语义），不再依赖 `langgraph.types.Overwrite`；`actions` 与包根均可导出。`graph_pipeline.py` 用 `_to_graph_updates()` 把本地 `Overwrite` 转成 langgraph 通道覆盖标记。
-- **运行约束明确化**
-  `wire` 只能调用一次（重复调用 `RuntimeError`）；事件名不能重复（`ValueError`）；空列表 `ValueError`；未 `compile` 的 `ainvoke` 抛 `RuntimeError`；`register_node` 可在 `wire` / `compile` 前后调用。
-- **依赖版本上限**
-  `miaoli-pipeline` 依赖改为 `langgraph>=1.2.12,<1.3`、`langchain-core>=1.6.5,<2`。
-- **版本与测试**
-  `miaoli-pipeline` 0.1.2 → 0.1.3；新增 `tests/test_graph_pipeline.py`（19 项）、`tests/test_merge_into.py`（9 项）、`tests/test_overwrite.py`（6 项），更新 `test_errors.py` / `test_runtimes.py`，共 42 项通过；README 重写用法、处理器签名、`Overwrite`、动作与运行约束。
+- **`miaoli-graph-channel` 0.2.1**
+  - 修复 `SectionPatch.update()`：未初始化通道收到空增量或只删不存在的 key 时返回 `False` 且保持 `MISSING`（已有 key 全部删除仍得到 `{}`、返回 `True`）。
+  - `__eq__` 改为「具体类 + `typ` + `key` 相同」才相等，`SectionPatch` 与 `UntrackedSectionPatch` 不再互等；不比较运行时值。
+  - 新增 `_compat.py`：`MISSING` 哨兵兼容导入（优先 `langgraph._internal._typing`，回退 `langgraph.channels.base`，都失败抛明确 `ImportError`）；`langgraph` 依赖收紧为 `>=1.2.12,<2`。
+  - 新增 `tests/`（43 项，含 langgraph 集成测试）；README/docstring 对齐（按 key、本包不排序、checkpoint 序列化等）。
+- **`miaoli-saver` 0.1.3**
+  - 补 `get_delta_channel_history` / `aget_delta_channel_history` 委托。
+  - 修 `with_allowlist` 克隆共享连接/池的所有权问题：克隆标记 `_owns_resource=False`，关闭克隆不影响原件；`close()` 只关闭自有资源。
+  - `connect` 的 setup 失败时先关闭连接/连接池再抛原异常。
+  - 补全 docstring 与 README；新增 `tests/`（InMemory / SQLite / PostgreSQL mock + 可跳过的真实集成测试）。
+- **测试结果**
+  - `miaoli-graph-channel` 43 项通过；`miaoli-saver` 13 passed, 1 skipped（PostgreSQL 真实集成默认跳过）。
 
 ### Note
 
-- 当前可安装的包 4 个：`miaoli-graph-channel` 0.2.0、`miaoli-pipeline` 0.1.3、`miaoli-plugin` 0.7.0、`miaoli-saver` 0.1.2；仓库版本号 `v1.9.0` 与包版本号无关。
-- 本次未发布新的包版本。
+- 当前可安装的包 4 个：`miaoli-graph-channel` 0.2.1、`miaoli-pipeline` 0.1.3、`miaoli-plugin` 0.7.0、`miaoli-saver` 0.1.3；仓库版本号 `v1.9.1` 与包版本号无关。
+- 本次提交不发布 PyPI；`miaoli-graph-channel` 0.2.1 与 `miaoli-saver` 0.1.3 由各包 owner 从已提交状态构建并发布。
 - 许可证统一为 MITNC-1.0（SPDX: `LicenseRef-MITNC-1.0`），各包根目录带 `LICENSE`。
-- 外部 `miaoli_bot` 的处理器仍使用 `runtime` 参数，需要同步迁移为 `state` / `context` / `thread_id`；`plugins/` 目录暂未纳入版本库。
+- `miaoli-pipeline` 0.1.3 的变更见提交 `ccc68b3`；外部 `miaoli_bot` 的处理器仍使用 `runtime` 参数，需要同步迁移为 `state` / `context` / `thread_id`。
+- `plugins/` 目录暂未纳入版本库。
 - 构建时若在隔离环境里连默认 PyPI 源失败，带环境变量：
   `PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple PIP_TRUSTED_HOST=mirrors.aliyun.com`
 - 因 `/sdcard` 是 FUSE 挂载（不支持 Unix 权限位），本仓库设了 `core.filemode=false` 与 `core.autocrlf=false`。

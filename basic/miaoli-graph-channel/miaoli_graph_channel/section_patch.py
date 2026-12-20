@@ -1,6 +1,7 @@
-from langgraph._internal._typing	import MISSING
-from langgraph.channels.base		import BaseChannel
-from langgraph.errors				import EmptyChannelError
+from ._compat	import MISSING
+
+from langgraph.channels.base	import BaseChannel
+from langgraph.errors			import EmptyChannelError
 
 from typing	import Any, Dict, Optional, Sequence, Tuple, get_origin
 
@@ -8,13 +9,14 @@ from typing	import Any, Dict, Optional, Sequence, Tuple, get_origin
 class SectionPatch(BaseChannel):
 	
 	"""
-	按 id 打补丁的段落字典
+	按 key 打补丁的段落字典
 	
 	值：  {"identity": ("你是喵璃", 100), "style": ("简短些", 200)}
 	更新：{"identity": ("...", 100), "style": None}
 	
-	每段的值是 (文本, order) 元组：order 由插件自己声明注入位置，小的在前。
-	None 仍表示删除该 key。
+	每段的值是 (文本, order) 元组：order 只是给下游渲染用的约定字段，
+	本包不排序、原样存取；None 表示删除该 key。
+	空增量不算变化，返回 False；已有的 key 全部删除后值为 {}。
 	"""
 	
 	__slots__ = ("value",)
@@ -50,7 +52,7 @@ class SectionPatch(BaseChannel):
 		# 复制一份 self.value 副本
 		value_snapshot = {} if self.value is MISSING else dict(self.value)
 		
-		# 递归 values 并使快照合并 value
+		# 逐个合并增量
 		for value in values:
 			
 			if not isinstance(value, dict):
@@ -65,11 +67,17 @@ class SectionPatch(BaseChannel):
 				if dict_value is None:
 					value_snapshot.pop(dict_key)
 		
-		# 对比快照和实际字典 确实更改了才覆盖
-		if (is_changed := (value_snapshot != self.value)) is True:
-			self.value = value_snapshot
+		# 未初始化的通道收到空增量不算变化 保持 MISSING
+		if self.value is MISSING and not value_snapshot:
+			return False
 		
-		return is_changed
+		# 对比快照和实际字典 确实更改了才覆盖
+		if value_snapshot == self.value:
+			return False
+		
+		self.value = value_snapshot
+		
+		return True
 	
 	def from_checkpoint(self, checkpoint: Any) -> "SectionPatch":
 		
@@ -81,4 +89,9 @@ class SectionPatch(BaseChannel):
 		return channel
 	
 	def __eq__(self, other: object) -> bool:
-		return isinstance(other, SectionPatch)
+		
+		# 只有具体类相同且 typ、key 相同才相等 不比较运行时值
+		if not isinstance(other, SectionPatch) or type(other) is not type(self):
+			return False
+		
+		return self.typ == other.typ and self.key == other.key

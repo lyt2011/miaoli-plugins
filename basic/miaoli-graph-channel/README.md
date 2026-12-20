@@ -17,7 +17,7 @@ pip install miaoli-graph-channel
 pip install .
 ```
 
-需要 Python >= 3.12；依赖 `langgraph>=1.2.12` 会自动安装。
+需要 Python >= 3.12；依赖 `langgraph>=1.2.12,<2` 会自动安装。
 
 ## 用法
 
@@ -49,4 +49,16 @@ return {"prompts": {"style": None}}             # 删掉 style 这一段
 | `SectionPatch` | 普通通道，`checkpoint()` 更新过后返回当前值拷贝；从未更新时返回 `MISSING`，进 checkpoint |
 | `UntrackedSectionPatch` | 子类，`checkpoint()` 返回 `MISSING`，**不进 checkpoint** |
 
-两者都只接受 `dict` 类型（`dict[str, tuple[str, int]]` 这类带参数的写法也认），构造时类型不符会抛 `TypeError`，`update()` 的增量不是 `dict` 同样抛 `TypeError`；从未更新过时 `get()` 抛 `EmptyChannelError`。`update()` 内部用快照对比，内容没变就返回 `False`（有变化才返回 `True`）。
+两者都只接受 `dict` 类型（`dict[str, tuple[str, int]]` 这类带参数的写法也认），构造时类型不符会抛 `TypeError`，`update()` 的增量不是 `dict` 同样抛 `TypeError`；从未更新过时 `get()` 抛 `EmptyChannelError`，`checkpoint()` 返回 `MISSING`。
+
+`update()` 内部用快照对比，内容没变就返回 `False`（有变化才返回 `True`）：空增量（`update([])`、只删除不存在的 key）不算变化，不会把未初始化的通道变成空 `dict`；已存在的 key 全部删除后值为 `{}`，返回 `True`。
+
+相等性：只有具体类相同且 `typ`、`key` 都相同的两个通道才相等（不比较运行时值），因此 `SectionPatch` 与 `UntrackedSectionPatch` 互不相等。
+
+注意：checkpoint 由 langgraph 的序列化器落盘（例如 `InMemorySaver` 用 msgpack），元组经过 checkpoint 往返会变成列表；这是 langgraph 的序列化行为，本包不做转换。
+
+实现用到 langgraph 内部的 `MISSING` 哨兵：优先从 `langgraph._internal._typing` 导入，失败时回退到 `langgraph.channels.base`；两处都没有会在导入时报出明确的 `ImportError`。
+
+## 许可证
+
+MITNC-1.0（MIT + NO CLAUDE），SPDX: `LicenseRef-MITNC-1.0`，全文见包内 `LICENSE`。

@@ -7,7 +7,7 @@
 
 > **提交前**：重写本文件的「当前版本」一节，把这次改动写进去。
 
-## v1.11.0 - 2026-12-20
+## v1.11.1 - 2026-12-20
 
 `miaoli-plugin` 0.8.1 修复与文档/测试补充；`plugins/basic-agent-loop` 改名并升级为 `plugins/basic-agent`（独立 Agent 服务对象，非 PyPI 包）。
 
@@ -26,15 +26,14 @@
 ### Released
 
 - 已发布到 PyPI（均从对应已提交状态构建）：
-  - `miaoli-plugin` 0.8.0
+  - `miaoli-plugin` 0.8.0、0.8.1
   - `miaoli-pipeline` 0.1.3、0.1.4
   - `miaoli-graph-channel` 0.2.1、0.2.2
   - `miaoli-saver` 0.1.3、0.1.4
-- `miaoli-plugin` 0.8.1 为本次提交版本，提交推送后由 `plugin-core-owner` 发布。
 
 ### Note
 
-- 当前可安装的包 4 个：`miaoli-graph-channel` 0.2.2、`miaoli-pipeline` 0.1.4、`miaoli-plugin` 0.8.1、`miaoli-saver` 0.1.4；仓库版本号 `v1.11.0` 与包版本号无关。
+- 当前可安装的包 4 个：`miaoli-graph-channel` 0.2.2、`miaoli-pipeline` 0.1.4、`miaoli-plugin` 0.8.1、`miaoli-saver` 0.1.4；仓库版本号 `v1.11.1` 与包版本号无关。
 - 许可证统一为 MITNC-1.0（SPDX: `LicenseRef-MITNC-1.0`），各包根目录带 `LICENSE`。
 - 外部 `miaoli_bot` 的处理器仍使用 `runtime` 参数，需要同步迁移为 `state` / `context` / `thread_id`；使用 `miaoli-plugin` 的插件 `manifest.toml` 需要补 `[service]` 表，服务名建议用全局短名（如 `agent`）。
 - `plugins/basic-agent/` 使用服务名 `agent`，`metadata.name` 为 `basic_agent`。

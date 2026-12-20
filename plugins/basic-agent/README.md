@@ -1,6 +1,6 @@
-# basic-agent-loop
+# basic-agent
 
-miaoli-plugin 的目录式插件：提供 agent 循环事件、节点注册与跑图。
+miaoli-plugin 的目录式插件：提供 agent 循环事件，并通过独立的 `Agent` 服务对象提供节点注册与跑图。
 
 ## 安装依赖
 
@@ -18,7 +18,7 @@ pip install miaoli-pipeline langchain-core langgraph
 ```toml
 [service]
 require = []
-provide = ["basic_agent_loop.loop"]
+provide = ["agent"]
 ```
 
 `dependence.mpm` 从 0.8.0 起不再参与排序。
@@ -26,13 +26,14 @@ provide = ["basic_agent_loop.loop"]
 ## 目录
 
 ```
-basic-agent-loop/
-├── manifest.toml        # entry = "main:BasicAgentLoop"
-├── __init__.py          # 导出循环事件常量
-├── main.py              # BasicAgentLoop(BasePlugin)
+basic-agent/
+├── manifest.toml        # entry = "main:BasicAgent"
+├── __init__.py
+├── main.py              # BasicAgent(BasePlugin)
 ├── core/
+│   ├── agent.py         # Agent 服务对象（register_node / run_graph）
 │   ├── events.py        # 8 个循环事件字符串 + GRAPH_EVENTS
-│   └── state.py         # AgentLoopState（messages 通道）
+│   └── state.py         # AgentState（messages 通道）
 ├── runtimes/
 │   └── checkpointer.py  # resolve_checkpointer
 └── tests/
@@ -51,19 +52,19 @@ basic-agent-loop/
 
 ## 服务
 
-加载成功后插件把自身注册为服务 `basic_agent_loop.loop`（插件服务表），
-其他插件可在自己的 `onload` 里取用：
+加载成功后插件把独立的 `Agent` 服务对象注册为服务 `agent`（插件服务表），
+不是插件实例、也不是裸函数。其他插件可在自己的 `onload` 里取用：
 
 ```python
 from langchain_core.messages import AIMessage
 
 async def onload(self) -> None:
-    loop = self.context.require("basic_agent_loop.loop", check=True)
+    agent = self.context.require("agent", check=True)
     
-    async def on_request(state, runtime):
+    async def on_request(state):
         return {"messages": [AIMessage(content="你好")]}
     
-    self._undo = loop.register_node(loop.ON_REQUEST, on_request)
+    self._undo = agent.register_node(agent.ON_REQUEST, on_request)
 ```
 
 ## 循环事件
@@ -82,9 +83,11 @@ async def onload(self) -> None:
 | `ON_TURN_END` | `__on_turn_end__` |
 | `ON_AGENT_END` | `__on_agent_end__` |
 
-可从 `basic_agent_loop.core.events` 或插件实例属性（如 `loop.ON_REQUEST`）取得。
+可从 `basic_agent.core.events`、`Agent` 类/实例属性或插件实例属性取得。
 
 ## API
+
+`Agent` 对象（`basic_agent.core.agent.Agent`，也从 `basic_agent.core` 导出）提供：
 
 ```python
 async def run_graph(
@@ -117,16 +120,16 @@ def register_node(
 
 ## 生命周期与清理
 
-- `onload` 先解析配置并构建/编译图，最后才 `provide` 服务，确保服务只在图就绪后对外可见；
-  0.8.0 起框架也会在加载失败时逆序执行 disposer 回滚 `provide`。
-- `unload` 只丢弃管线引用；图没有后台任务，宿主传入的 checkpointer 不由插件关闭。
-- `provide` 自动挂的 disposer 会在卸载时移除 `basic_agent_loop.loop`。
+- `onload` 先解析配置并构建/编译图，再创建 `Agent` 对象，最后才 `provide` 服务，
+  确保服务只在图就绪后对外可见；0.8.0 起框架也会在加载失败时逆序执行 disposer 回滚 `provide`。
+- `unload` 只丢弃管线与 Agent 引用；图没有后台任务，宿主传入的 checkpointer 不由插件关闭。
+- `provide` 自动挂的 disposer 会在卸载时移除 `agent` 服务。
 
 ## 测试
 
 ```bash
-python -m pytest plugins/basic-agent-loop/tests
+python -m pytest plugins/basic-agent/tests
 ```
 
 测试用 `PluginLoader(host_services={})` 做加载/卸载冒烟，并在前后清理
-`basic_agent_loop` 前缀的 `sys.modules` 条目。
+`basic_agent` 前缀的 `sys.modules` 条目。

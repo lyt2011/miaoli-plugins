@@ -448,6 +448,21 @@ def test_duplicate_provide_raises(tmp_path: Path) -> None:
 	assert info.value.source == "plugin"
 	assert loader.instances == {}
 
+def test_duplicate_agent_service_raises(tmp_path: Path) -> None:
+	
+	"""测试两个插件同时 provide 全局服务 agent 时 收集期抛 ServiceSameNameError"""
+	
+	root_a	= write_plugin(tmp_path, "svc_a", provide=("agent",))
+	root_b	= write_plugin(tmp_path, "svc_b", provide=("agent",))
+	loader	= PluginLoader(host_services={})
+	
+	with pytest.raises(ServiceSameNameError) as info:
+		run(loader.load_all(make_plugins(root_a, root_b)))
+	
+	assert info.value.name == "agent"
+	assert info.value.source == "plugin"
+	assert loader.instances == {}
+
 def test_service_cycle_raises(tmp_path: Path) -> None:
 	
 	"""测试服务互相需求成环 收集期抛 DependenceCircularError"""
@@ -478,7 +493,7 @@ def test_provide_loaded_service_conflict(tmp_path: Path) -> None:
 	"""测试声明提供的服务撞已加载插件提供的服务 source 为 plugin"""
 	
 	root_a	= write_plugin(tmp_path, "svc_a", provide=("svc_a.svc",),
-		onload="self.context.provide(\"svc_a.svc\", 1)")
+		onload='self.context.provide("svc_a.svc", 1)')
 	root_b	= write_plugin(tmp_path, "svc_b", provide=("svc_a.svc",))
 	loader	= PluginLoader(host_services={})
 	
@@ -516,9 +531,9 @@ def test_incremental_require_loaded_service(tmp_path: Path) -> None:
 	"""测试增量加载时 已加载插件提供的服务可以直接满足需求"""
 	
 	root_a	= write_plugin(tmp_path, "svc_a", provide=("svc_a.svc",),
-		onload="self.context.provide(\"svc_a.svc\", 42)")
+		onload='self.context.provide("svc_a.svc", 42)')
 	root_b	= write_plugin(tmp_path, "svc_b", require=("svc_a.svc",),
-		onload="self.got = self.context.require(\"svc_a.svc\", check=True)")
+		onload='self.got = self.context.require("svc_a.svc", check=True)')
 	loader	= PluginLoader(host_services={})
 	
 	assert run(loader.load_all(make_plugins(root_a))) == []
@@ -530,7 +545,7 @@ def test_incremental_reload_with_provided_service(tmp_path: Path) -> None:
 	"""测试增量重复加载带 provide 的插件 不应误报服务重名"""
 	
 	root	= write_plugin(tmp_path, "svc_a", provide=("svc_a.svc",),
-		onload="self.context.provide(\"svc_a.svc\", 1)")
+		onload='self.context.provide("svc_a.svc", 1)')
 	loader	= PluginLoader(host_services={})
 	
 	run(loader.load_all(make_plugins(root)))
@@ -558,9 +573,9 @@ def test_plugin_service_shared(tmp_path: Path) -> None:
 	"""测试插件间通过 provide 与 require 共享服务"""
 	
 	root_a	= write_plugin(tmp_path, "svc_a", provide=("svc_a.svc",),
-		onload="self.context.provide(\"svc_a.svc\", 42)")
+		onload='self.context.provide("svc_a.svc", 42)')
 	root_b	= write_plugin(tmp_path, "svc_b", require=("svc_a.svc",),
-		onload="self.got = self.context.require(\"svc_a.svc\", check=True)")
+		onload='self.got = self.context.require("svc_a.svc", check=True)')
 	loader	= PluginLoader(host_services={})
 	
 	assert run(loader.load_all(make_plugins(root_b, root_a))) == []
@@ -571,7 +586,7 @@ def test_unload_clears_plugin_services(tmp_path: Path) -> None:
 	"""测试 unload_all 后插件提供的服务被清空"""
 	
 	root	= write_plugin(tmp_path, "svc_a", provide=("svc_a.svc",),
-		onload="self.context.provide(\"svc_a.svc\", 1)")
+		onload='self.context.provide("svc_a.svc", 1)')
 	loader	= PluginLoader(host_services={})
 	
 	run(loader.load_all(make_plugins(root)))
@@ -591,8 +606,8 @@ def test_failed_load_cleans_provided_service(tmp_path: Path) -> None:
 		"class P(BasePlugin):\n"
 		"\n"
 		"\tasync def onload(self) -> None:\n"
-		"\t\tself.context.provide(\"leak.svc\", 1)\n"
-		"\t\traise RuntimeError(\"boom\")\n"
+		'\t\tself.context.provide("leak.svc", 1)\n'
+		'\t\traise RuntimeError("boom")\n'
 		"\n"
 		"\tasync def unload(self) -> None:\n"
 		"\t\tpass\n"
@@ -618,9 +633,9 @@ def test_failed_load_runs_disposer(tmp_path: Path) -> None:
 		"class P(BasePlugin):\n"
 		"\n"
 		"\tasync def onload(self) -> None:\n"
-		"\t\tlog = self.context.require(\"host.log\", check=True)\n"
-		"\t\tself.context.add_disposer(lambda: log.append(\"cleaned\"))\n"
-		"\t\traise RuntimeError(\"boom\")\n"
+		'\t\tlog = self.context.require("host.log", check=True)\n'
+		'\t\tself.context.add_disposer(lambda: log.append("cleaned"))\n'
+		'\t\traise RuntimeError("boom")\n'
 		"\n"
 		"\tasync def unload(self) -> None:\n"
 		"\t\tpass\n"
@@ -645,13 +660,13 @@ def test_failed_load_cleanup_error_does_not_mask(tmp_path: Path) -> None:
 		"class P(BasePlugin):\n"
 		"\n"
 		"\tasync def onload(self) -> None:\n"
-		"\t\tself.context.provide(\"cleanup_bad.svc\", 1)\n"
+		'\t\tself.context.provide("cleanup_bad.svc", 1)\n'
 		"\n"
 		"\t\tdef bad() -> None:\n"
-		"\t\t\traise ValueError(\"cleanup boom\")\n"
+		'\t\t\traise ValueError("cleanup boom")\n'
 		"\n"
 		"\t\tself.context.add_disposer(bad)\n"
-		"\t\traise RuntimeError(\"boom\")\n"
+		'\t\traise RuntimeError("boom")\n'
 		"\n"
 		"\tasync def unload(self) -> None:\n"
 		"\t\tpass\n"
@@ -671,8 +686,8 @@ def test_unload_continues_after_failure(tmp_path: Path) -> None:
 	
 	log		= []
 	root_a	= write_plugin(tmp_path, "unload_a",
-		unload="self.context.require(\"host.log\", check=True).append(\"a\")")
-	root_b	= write_plugin(tmp_path, "unload_b", unload="raise RuntimeError(\"unload boom\")")
+		unload='self.context.require("host.log", check=True).append("a")')
+	root_b	= write_plugin(tmp_path, "unload_b", unload='raise RuntimeError("unload boom")')
 	loader	= PluginLoader(host_services={"host.log": log})
 	
 	run(loader.load_all(make_plugins(root_a, root_b)))
@@ -693,7 +708,7 @@ def test_unload_residual_service_warns(tmp_path: Path, caplog: pytest.LogCapture
 		"class P(BasePlugin):\n"
 		"\n"
 		"\tasync def onload(self) -> None:\n"
-		"\t\tself.context._services[\"manual.svc\"] = 1\n"
+		'\t\tself.context._services["manual.svc"] = 1\n'
 		"\n"
 		"\tasync def unload(self) -> None:\n"
 		"\t\tpass\n"

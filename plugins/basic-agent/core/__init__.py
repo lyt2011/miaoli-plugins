@@ -1,3 +1,4 @@
+from .agent		import Agent, SERVICE_NAME
 from .events	import (
 	GRAPH_EVENTS,
 	ON_AFTER_REQUEST,
@@ -9,10 +10,14 @@ from .events	import (
 	ON_TURN_END,
 	ON_TURN_START,
 )
-from .state		import AgentLoopState
+from .state		import AgentState
 
 
 __all__ = (
+	
+	# agent
+	"Agent",
+	"SERVICE_NAME",
 	
 	# events
 	"GRAPH_EVENTS",
@@ -26,6 +31,6 @@ __all__ = (
 	"ON_AGENT_END",
 	
 	# state
-	"AgentLoopState",
+	"AgentState",
 	
 )

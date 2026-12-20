@@ -11,8 +11,8 @@ import sys
 
 
 PLUGIN_ROOT	= Path(__file__).resolve().parents[1]
-PLUGIN_NAME	= "basic_agent_loop"
-SERVICE_NAME = "basic_agent_loop.loop"
+PLUGIN_NAME	= "basic_agent"
+SERVICE_NAME = "agent"
 
 
 def clear_modules() -> None:
@@ -40,7 +40,7 @@ def run(coro):
 
 def test_manifest_and_service() -> None:
 	
-	"""测试清单校验、加载成功与服务暴露"""
+	"""测试清单校验、加载成功与独立 Agent 服务暴露"""
 	
 	loader = PluginLoader(host_services={})
 	failures = run(loader.load_all({str(PLUGIN_ROOT): {}}))
@@ -48,13 +48,18 @@ def test_manifest_and_service() -> None:
 	assert failures == []
 	
 	plugin = loader.instances[PLUGIN_NAME]
-	assert plugin.manifest.entry == "main:BasicAgentLoop"
+	assert plugin.manifest.entry == "main:BasicAgent"
 	assert plugin.manifest.metadata.name == PLUGIN_NAME
-	assert plugin.manifest.metadata.version == "0.1.0"
+	assert plugin.manifest.metadata.version == "0.2.0"
 	assert plugin.manifest.dependence.pip == {
 		"miaoli-pipeline", "langchain-core", "langgraph"}
 	assert plugin.manifest.service.provide == {SERVICE_NAME}
-	assert plugin.context.require(SERVICE_NAME, check=True) is plugin
+	
+	service = plugin.context.require(SERVICE_NAME, check=True)
+	assert service is not plugin
+	assert service.SERVICE_NAME == SERVICE_NAME
+	assert callable(service.register_node)
+	assert callable(service.run_graph)
 	assert plugin.GRAPH_EVENTS == [
 		plugin.ON_AGENT_START,
 		plugin.ON_TURN_START,
@@ -65,6 +70,13 @@ def test_manifest_and_service() -> None:
 		plugin.ON_TURN_END,
 		plugin.ON_AGENT_END,
 	]
+	assert service.GRAPH_EVENTS == plugin.GRAPH_EVENTS
+	
+	from basic_agent.core.agent	import Agent
+	from basic_agent.core.events	import ON_REQUEST
+	
+	assert isinstance(service, Agent)
+	assert plugin.ON_REQUEST == service.ON_REQUEST == ON_REQUEST
 	
 	failures = run(loader.unload_all())
 	assert failures == []
@@ -73,7 +85,7 @@ def test_manifest_and_service() -> None:
 
 def test_run_graph() -> None:
 	
-	"""测试注册处理器后跑图返回消息列表"""
+	"""测试通过 Agent 服务注册处理器后跑图返回消息列表"""
 	
 	async def scenario() -> None:
 		
@@ -82,16 +94,17 @@ def test_run_graph() -> None:
 		assert failures == []
 		
 		plugin = loader.instances[PLUGIN_NAME]
+		service = plugin.context.require(SERVICE_NAME, check=True)
 		
 		async def on_agent_start(state, thread_id):
-			return {"messages": [AIMessage(content=f"hello from loop: {thread_id}")]}
+			return {"messages": [AIMessage(content=f"hello from agent: {thread_id}")]}
 		
-		undo = plugin.register_node(plugin.ON_AGENT_START, on_agent_start)
+		undo = service.register_node(service.ON_AGENT_START, on_agent_start)
 		
-		result = await plugin.run_graph(
+		result = await service.run_graph(
 			[HumanMessage(content="hi")], "thread-1")
 		assert [message.content for message in result] == [
-			"hi", "hello from loop: thread-1"]
+			"hi", "hello from agent: thread-1"]
 		
 		undo()
 		
@@ -112,12 +125,13 @@ def test_register_unknown_event() -> None:
 		assert failures == []
 		
 		plugin = loader.instances[PLUGIN_NAME]
+		service = plugin.context.require(SERVICE_NAME, check=True)
 		
 		async def handler(state):
 			return None
 		
 		with pytest.raises(ValueError):
-			plugin.register_node("unknown", handler)
+			service.register_node("unknown", handler)
 		
 		await loader.unload_all()
 	

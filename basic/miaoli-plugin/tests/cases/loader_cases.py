@@ -6,8 +6,8 @@ from typing		import Any, Dict, Iterable, Tuple
 plugin_data: Dict[str, Tuple[str, str, str, Tuple[str, ...]]] = {
 	
 	"plain":		("pass", "pass", "", ()),
-	"onload_bad":	("raise RuntimeError(\"onload boom\")", "pass", "", ()),
-	"unload_bad":	("pass", "raise RuntimeError(\"unload boom\")", "", ()),
+	"onload_bad":	('raise RuntimeError("onload boom")', "pass", "", ()),
+	"unload_bad":	("pass", 'raise RuntimeError("unload boom")', "", ()),
 	"no_entry":		("pass", "pass", "", ()),
 	
 }
@@ -31,15 +31,15 @@ def write_plugin(
 	plugin_root = Path(root) / name
 	plugin_root.mkdir(parents=True, exist_ok=True)
 	
-	mpm_list		= ", ".join(f"\"{dep}\"" for dep in mpm)
-	require_list	= ", ".join(f"\"{service}\"" for service in require)
-	provide_list	= ", ".join(f"\"{service}\"" for service in provide)
+	mpm_list		= ", ".join(f'"{dep}"' for dep in mpm)
+	require_list	= ", ".join(f'"{service}"' for service in require)
+	provide_list	= ", ".join(f'"{service}"' for service in provide)
 	
 	(plugin_root / "manifest.toml").write_text(
-		f"entry = \"{entry}\"\n"
+		f'entry = "{entry}"\n'
 		f"[metadata]\n"
-		f"name = \"{name}\"\n"
-		f"version = \"0.1.0\"\n"
+		f'name = "{name}"\n'
+		f'version = "0.1.0"\n'
 		f"[dependence]\n"
 		f"pip = []\n"
 		f"mpm = [{mpm_list}]\n"

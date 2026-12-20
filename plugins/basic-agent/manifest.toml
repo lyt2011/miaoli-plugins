@@ -1,0 +1,15 @@
+entry = "main:BasicAgent"
+
+[metadata]
+name = "basic_agent"
+version = "0.2.0"
+author = "超·乃依"
+description = "喵璃的基础 agent 插件：暴露循环事件并提供独立的 Agent 服务对象"
+
+[dependence]
+pip = ["miaoli-pipeline", "langchain-core", "langgraph"]
+mpm = []
+
+[service]
+require = []
+provide = ["agent"]

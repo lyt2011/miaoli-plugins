@@ -13,7 +13,7 @@ pip install miaoli-plugin
 
 从源码安装：在本包目录（含 `pyproject.toml`）下执行 `pip install .`。
 
-> 本 README 描述的是 **0.8.0**。0.7.0 及更早按 `dependence.mpm` 排序；0.8.0 起改为按 `manifest.toml` 的 `[service]` 服务提供/需求排序，并且 `[service]` 表必填，旧 manifest 需要补上。
+> 本 README 描述的是 **0.8.1**。0.7.0 及更早按 `dependence.mpm` 排序；0.8.0 起改为按 `manifest.toml` 的 `[service]` 服务提供/需求排序，并且 `[service]` 表必填，旧 manifest 需要补上。
 
 需要 Python >= 3.12，依赖 `pydantic >= 2.0`。
 
@@ -135,7 +135,7 @@ provide = ["my_plugin.greeting"]
 - `load_all` 只按这张表做拓扑排序：**提供者在先**。`dependence.mpm` 不再参与排序，也不再触发缺失 / 成环错误。
 - 一个服务可以由**宿主**（`host_services`）或**已加载的插件**（插件服务表）提供；命中这两者时需求直接满足，不产生排序边。否则必须在本批插件里恰好有一个 `provide` 它的插件：缺失抛 `DependenceMissingError`，同一批多个插件提供同一服务（或声明 `provide` 的服务已在宿主 / 已加载插件服务表里）抛 `ServiceSameNameError`，成环抛 `DependenceCircularError`。
 - 声明只是**排序契约**，运行时仍要靠 `context.provide()` / `context.require()`：声明了 `provide` 却不在 `onload` 里真的 `provide`，依赖它的插件运行时会拿不到服务；没声明 `require` 的运行时取用不参与排序。
-- 服务名命名约定（加载器不校验，建议遵守）：宿主服务用 `host.<域>`（如 `host.llm`、`host.tool_registry`）；插件提供的服务用 `<metadata.name>.<服务>`（如 `basic_agent_loop.loop`）。
+- 服务名命名约定（加载器不校验，建议遵守）：宿主服务用 `host.<域>`（如 `host.llm`、`host.tool_registry`）；插件提供的服务用 `<metadata.name>.<服务>`，跨插件通用的全局服务可用不带前缀的短名（如 `agent`）。重名由 `ServiceSameNameError` 拦截，不会静默覆盖。
 - 插件加载失败后，所需服务由它提供的插件会被 fast-fail（记一条 `Failure`，`reason` 形如 `插件所需服务不可用: ['服务名']`），沿服务依赖链逐级传递。
 
 ## 共享服务（`PluginContext`）

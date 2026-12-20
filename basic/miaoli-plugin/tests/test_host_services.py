@@ -55,7 +55,7 @@ host_reader_body = (
 	"class P(BasePlugin):\n"
 	"\n"
 	"\tasync def onload(self) -> None:\n"
-	"\t\tself.got = self.context.require(\"host.notify\", check=True)\n"
+	'\t\tself.got = self.context.require("host.notify", check=True)\n'
 	"\n"
 	"\tasync def unload(self) -> None:\n"
 	"\t\tpass\n"
@@ -69,7 +69,7 @@ host_writer_body = (
 	"class P(BasePlugin):\n"
 	"\n"
 	"\tasync def onload(self) -> None:\n"
-	"\t\tself.context.provide(\"host.notify\", \"from plugin\")\n"
+	'\t\tself.context.provide("host.notify", "from plugin")\n'
 	"\n"
 	"\tasync def unload(self) -> None:\n"
 	"\t\tpass\n"
@@ -136,7 +136,7 @@ def test_plugin_requires_host_service_none_value(tmp_path: Path) -> None:
 		"class P(BasePlugin):\n"
 		"\n"
 		"\tasync def onload(self) -> None:\n"
-		"\t\tself.got = self.context.require(\"host.maybe\", check=False)\n"
+		'\t\tself.got = self.context.require("host.maybe", check=False)\n'
 		"\n"
 		"\tasync def unload(self) -> None:\n"
 		"\t\tpass\n"
@@ -160,7 +160,7 @@ def test_plugin_requires_missing_host_service(tmp_path: Path) -> None:
 		"class P(BasePlugin):\n"
 		"\n"
 		"\tasync def onload(self) -> None:\n"
-		"\t\tself.got = self.context.require(\"host.notify\", check=False)\n"
+		'\t\tself.got = self.context.require("host.notify", check=False)\n'
 		"\n"
 		"\tasync def unload(self) -> None:\n"
 		"\t\tpass\n"
@@ -184,7 +184,7 @@ def test_plugin_requires_missing_host_service_raises(tmp_path: Path) -> None:
 		"class P(BasePlugin):\n"
 		"\n"
 		"\tasync def onload(self) -> None:\n"
-		"\t\tself.context.require(\"host.notify\", check=True)\n"
+		'\t\tself.context.require("host.notify", check=True)\n'
 		"\n"
 		"\tasync def unload(self) -> None:\n"
 		"\t\tpass\n"
@@ -236,7 +236,7 @@ def test_plugin_services_not_in_host_table(tmp_path: Path) -> None:
 		"class P(BasePlugin):\n"
 		"\n"
 		"\tasync def onload(self) -> None:\n"
-		"\t\tself.context.provide(\"plugin.thing\", \"value\")\n"
+		'\t\tself.context.provide("plugin.thing", "value")\n'
 		"\n"
 		"\tasync def unload(self) -> None:\n"
 		"\t\tpass\n"
